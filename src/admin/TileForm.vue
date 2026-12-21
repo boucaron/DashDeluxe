@@ -1,7 +1,7 @@
 <script setup>
 // Form for one tile: label, URL, which tab and server it belongs to, and its icon (name or upload).
 
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useQuasar } from "quasar";
 import { createIconPicker } from "./icon-picker.js";
 import * as api from "../api.js";
@@ -29,7 +29,20 @@ const busy = ref(false);
 const { iconOptions, filterIcons } = createIconPicker();
 
 const tabOptions = computed(() => props.tabs.map((tab) => ({ label: tab.label, value: tab.id })));
-const serverOptions = computed(() => props.servers.map((server) => ({ label: server.name, value: server.id })));
+// The explicit none option submits null like the clear button did before, but states the choice.
+const serverOptions = computed(() => [
+  ...props.servers.map((server) => ({ label: server.name, value: server.id })),
+  { label: "No server", value: null },
+]);
+
+// A server deleted while this form is open would leave a selection its options no longer hold;
+// the tile itself has already lost it (deleting a server nulls tiles.server_id), so fall back to
+// the explicit none option instead of showing a stale pick.
+watch(() => props.servers, (servers) => {
+  if (serverId.value !== null && !servers.some((server) => server.id === serverId.value)) {
+    serverId.value = null;
+  }
+});
 
 /** Sends either an icon name or an uploaded image id; the API replaces the other one. */
 async function save() {
@@ -95,8 +108,8 @@ async function upload(file) {
         <q-select v-model="tabId" :options="tabOptions" emit-value map-options label="Tab" dense filled />
       </div>
       <div class="col-12 col-md-4">
-        <q-select v-model="serverId" :options="serverOptions" emit-value map-options dense filled clearable
-          label="Server (optional)" />
+        <q-select v-model="serverId" :options="serverOptions" emit-value map-options dense filled
+          label="Server (optional)" hint="No server means the tile is not tied to any machine" />
       </div>
       <div class="col-12 col-md-4">
         <q-input v-model="degradedMs" type="number" dense filled min="1" placeholder="default (400 ms)"

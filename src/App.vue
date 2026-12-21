@@ -5,11 +5,14 @@ import { computed, onMounted, ref } from "vue";
 import { useQuasar } from "quasar";
 import TileCard from "./components/TileCard.vue";
 import AdminPanel from "./admin/AdminPanel.vue";
+import { toggleTheme } from "./theme.js";
 import * as api from "./api.js";
 
 const notify = useQuasar();
 const state = ref(null);
 const activeTab = ref(0);
+// Reactive dark state, so the toggle icon follows $q.dark without extra wiring.
+const darkMode = computed(() => notify.dark.isActive);
 
 // The admin path is published by the API, so this only picks which view to show; access is the session.
 const isAdmin = computed(() => window.location.pathname === (state.value?.admin_path ?? "/panel"));
@@ -37,6 +40,10 @@ function tilesOf(tabId) {
         <q-toolbar-title>{{ state.app_name }}</q-toolbar-title>
         <!-- href, not `to`: no vue-router is installed, so Quasar drops `to` and renders a dead button. -->
         <q-btn flat icon="mdi-cog" label="Admin" :href="state.admin_path" />
+        <q-btn flat :icon="darkMode ? 'mdi-weather-sunny' : 'mdi-weather-night'"
+          :aria-label="darkMode ? 'Switch to day mode' : 'Switch to night mode'"
+          :title="darkMode ? 'Switch to day mode' : 'Switch to night mode'"
+          @click="toggleTheme" />
       </q-toolbar>
     </q-header>
 
@@ -63,4 +70,14 @@ function tilesOf(tabId) {
 
 <style scoped>
 .grid { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 20px; }
+</style>
+
+<style>
+/* Quasar flips the page and dark-aware components at night, but its colour utilities are fixed
+   light-mode colours marked !important (.bg-grey-2 = #f5f5f5), q-tabs has no dark variant, and
+   body--dark/.q-dark only set non-important backgrounds — so the night counterpart of the tab
+   strips (the dashboard bar and the admin bar share this class) must outrank the utility itself.
+   Tab text and the active indicator need nothing: .q-tab inherits colour and the indicator uses
+   currentColor, so both follow body.body--dark's #fff once the strip is dark. */
+body.body--dark .bg-grey-2 { background-color: var(--q-dark) !important; }
 </style>

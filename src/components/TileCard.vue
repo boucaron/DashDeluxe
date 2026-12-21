@@ -42,5 +42,7 @@ function badge(tile) {
 .tile-icon { font-size: 56px; line-height: 1; height: 56px; width: 56px; object-fit: contain; }
 .tile-label { font-size: 15px; font-weight: 600; word-break: break-word; }
 .tile-server { font-size: 12px; color: #666; }
+/* Night counterpart for the hardcoded grey: same ratio against the dark card surface. */
+.body--dark .tile-server { color: #9e9e9e; }
 .tile-foot { display: flex; justify-content: center; padding-top: 0; }
 </style>

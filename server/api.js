@@ -422,12 +422,29 @@ async function updateTile({ db, req, res, params }) {
 
   if (!icons.icon && !icons.icon_asset_id) throw new HttpError(400, "a tile needs an icon name or an uploaded image");
 
+  // tab_id moves the tile to another tab, validated like on create; it lands at the end of the
+  // target tab and the tab it leaves is renumbered so ranks stay dense. Sending the tile's own
+  // tab keeps its rank, so an ordinary edit never reorders.
+  let tabId = row.tab_id;
+  let rank = row.rank;
+  if (body.tab_id !== undefined) {
+    tabId = requireId(body.tab_id, "tab_id");
+    if (!db.prepare("SELECT id FROM tabs WHERE id = ?").get(tabId)) throw new HttpError(404, "tab not found");
+    if (tabId !== row.tab_id) rank = nextRank(db, "SELECT count(*) AS c FROM tiles WHERE tab_id = ?", [tabId]);
+  }
+
   db.exec("BEGIN IMMEDIATE");
   try {
     const changed = db.prepare(
-      `UPDATE tiles SET label = ?, url = ?, server_id = ?, icon = ?, icon_asset_id = ?, degraded_ms = ?, updated_at = ? WHERE id = ?`,
-    ).run(label, url, serverId, icons.icon, icons.icon_asset_id, degradedMs, Date.now(), id);
+      `UPDATE tiles SET tab_id = ?, label = ?, url = ?, server_id = ?, icon = ?, icon_asset_id = ?, degraded_ms = ?, rank = ?, updated_at = ? WHERE id = ?`,
+    ).run(tabId, label, url, serverId, icons.icon, icons.icon_asset_id, degradedMs, rank, Date.now(), id);
     if (changed.changes === 0) throw new HttpError(404, "tile not found");
+    if (tabId !== row.tab_id) {
+      normalize(db, `UPDATE tiles SET rank = ranked.new_rank
+                       FROM (SELECT id, ROW_NUMBER() OVER (ORDER BY rank, id) - 1 AS new_rank
+                              FROM tiles WHERE tab_id = ?) AS ranked
+                      WHERE tiles.id = ranked.id`, [row.tab_id]);
+    }
     record(db, "tile.update", "tiles", id, `${label} -> ${url}`);
     db.exec("COMMIT");
   } catch (error) {

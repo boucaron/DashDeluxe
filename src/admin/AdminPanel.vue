@@ -6,12 +6,15 @@ import { computed, onMounted, ref, watch } from "vue";
 import { useQuasar } from "quasar";
 import TileForm from "./TileForm.vue";
 import { createIconPicker } from "./icon-picker.js";
+import { toggleTheme } from "../theme.js";
 import * as api from "../api.js";
 
 const props = defineProps({ state: { type: Object, default: null } });
 const emit = defineEmits(["changed"]);
 
 const notify = useQuasar();
+// Reactive dark state, so the toggle icon follows $q.dark without extra wiring.
+const darkMode = computed(() => notify.dark.isActive);
 const authenticated = ref(false);
 const password = ref("");
 const busy = ref(false);
@@ -76,14 +79,25 @@ function removeTab(tab) {
   if (window.confirm(`Delete "${tab.label}" and its tiles?`)) run(() => api.deleteTab(tab.id));
 }
 
-function newServer() {
-  const name = window.prompt("Server name");
-  if (name) run(() => api.createServer(name.trim()));
+// Server add/rename runs through one dialog instead of window.prompt: it carries which server is
+// being renamed (null when adding) and the name being typed.
+const serverDialog = ref({ open: false, mode: "add", server: null });
+const serverName = ref("");
+
+/** Opens the server dialog to add a new server, or to rename `server` in rename mode. */
+function openServerDialog(mode, server = null) {
+  serverDialog.value = { open: true, mode, server };
+  serverName.value = mode === "rename" ? server.name : "";
 }
 
-function renameServer(server) {
-  const name = window.prompt("Server name", server.name);
-  if (name) run(() => api.renameServer(server.id, name.trim()));
+/** Saves the dialog through the same endpoints and trim rules the prompt flow used; a blank
+ *  name does nothing, like cancelling the prompt. */
+function saveServerDialog() {
+  const name = serverName.value.trim();
+  if (name === "") return;
+  const { mode, server } = serverDialog.value;
+  serverDialog.value.open = false;
+  run(() => (mode === "add" ? api.createServer(name) : api.renameServer(server.id, name)));
 }
 
 function removeServer(server) {
@@ -238,6 +252,10 @@ function saveSettings() {
         <div class="text-h6">Admin</div>
         <q-space />
         <q-btn flat label="Dashboard" :to="'/'" />
+        <q-btn flat :icon="darkMode ? 'mdi-weather-sunny' : 'mdi-weather-night'"
+          :aria-label="darkMode ? 'Switch to day mode' : 'Switch to night mode'"
+          :title="darkMode ? 'Switch to day mode' : 'Switch to night mode'"
+          @click="toggleTheme" />
         <q-btn flat label="Log" @click="section = 'log'" />
         <q-btn flat label="Sign out" @click="signOut" />
       </div>
@@ -302,13 +320,31 @@ function saveSettings() {
           <q-item v-for="server in state?.servers ?? []" :key="server.id">
             <q-item-section>{{ server.name }}</q-item-section>
             <q-item-section side>
-              <q-btn flat dense icon="mdi-pencil" @click="renameServer(server)" />
+              <q-btn flat dense icon="mdi-pencil" @click="openServerDialog('rename', server)" />
               <q-btn flat dense icon="mdi-trash-can" @click="removeServer(server)" />
             </q-item-section>
           </q-item>
         </q-list>
-        <q-btn flat icon="mdi-plus" label="Add server" @click="newServer" />
+        <q-btn flat icon="mdi-plus" label="Add server" @click="openServerDialog('add')" />
       </template>
+
+      <!-- Server add/rename: one dialog for both modes, replacing the window.prompt flow. -->
+      <q-dialog v-model="serverDialog.open">
+        <q-card flat bordered class="server-dialog">
+          <q-card-section>
+            <div class="text-h6">{{ serverDialog.mode === "add" ? "Add server" : "Rename server" }}</div>
+          </q-card-section>
+          <q-separator />
+          <q-card-section>
+            <q-input v-model="serverName" label="Server name" dense filled autofocus
+              @keyup.enter="saveServerDialog" />
+          </q-card-section>
+          <q-card-actions align="right">
+            <q-btn flat label="Cancel" v-close-popup />
+            <q-btn color="primary" label="Save" :disable="serverName.trim() === ''" @click="saveServerDialog" />
+          </q-card-actions>
+        </q-card>
+      </q-dialog>
 
       <template v-if="section === 'icons'">
         <div class="text-grey q-mb-sm">Uploads come from a tile form; images are stored under data/uploads. An image a tile still uses needs a replacement icon before it can be deleted.</div>
@@ -407,6 +443,7 @@ function saveSettings() {
 <style scoped>
 .login { display: flex; justify-content: center; margin-top: 12vh; }
 .login-card { width: 380px; }
+.server-dialog { width: 340px; }
 .tile-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .mini { width: 300px; }
 .mini-icon { font-size: 28px; height: 28px; width: 28px; object-fit: contain; }

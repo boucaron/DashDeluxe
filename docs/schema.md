@@ -195,6 +195,8 @@ UPDATE tiles
 COMMIT;
 ```
 
+**Moving a tile between tabs.** A tile update may carry `tab_id`; the API validates it like on create, puts the tile at the end of the target tab (its new rank is that tab's count), and renumbers the tab it left so ranks stay dense. Sending the tile's own tab keeps its rank, so an ordinary edit never reorders.
+
 **Concurrent edits.** SQLite serializes writers, so two transactions cannot interleave. A second writer waits or gets `SQLITE_BUSY`; whichever commits last wins, and because every mutation ends in a dense-rank state for the tabs it touched, no corruption is possible.
 
 ## Icons: bundled names or uploaded files
