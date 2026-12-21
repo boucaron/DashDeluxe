@@ -5,18 +5,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import TileForm from "../src/admin/TileForm.vue";
-import { buttonByText, cleanupMounts, mockFetch, mountWithQuasar, resetEnvironment, STATE } from "./support.js";
+import { buttonByText, cleanupMounts, mockFetch, mountWithQuasar, openSelect, resetEnvironment, STATE } from "./support.js";
 
 const NEW_TILE_ROUTES = () => ({ "POST /api/tiles": { status: 201, payload: { id: 99 } } });
 
-/** Opens the q-select whose field carries the given label text and returns its popup option
- *  elements (raw DOM: popups teleport to body while the component is attached to a real node). */
-async function openSelect(wrapper, labelText) {
-  const field = wrapper.findAll(".q-field").find((entry) => entry.text().includes(labelText));
-  expect(field).toBeDefined();
-  await field.find(".q-field__control").trigger("click");
+/** Picks `file` through the form's file input the way a browser does: the input's files change, then
+ *  it fires the change event Quasar's q-file listens for. jsdom has no file picker, so the pick is
+ *  staged on the element directly. */
+async function pickFile(wrapper, file) {
+  const input = wrapper.element.querySelector("input[type=file]");
+  expect(input).not.toBeNull();
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
   await flushPromises();
-  return Array.from(document.querySelectorAll(".q-menu .q-item")).filter((item) => item.textContent.trim() !== "");
 }
 
 describe("TileForm", () => {
@@ -102,6 +103,58 @@ describe("TileForm", () => {
 
     expect(document.body.textContent).toContain("icon outside the bundled set");
     expect(wrapper.emitted("saved")).toBeUndefined();
+  });
+
+  it("uploads a picked image and saves the tile against its id", async () => {
+    const { calls } = mockFetch({
+      "POST /api/icons": { status: 201, payload: { id: 42, filename: "icon-a.png" } },
+      "POST /api/tiles": { status: 201, payload: { id: 99 } },
+    });
+    const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });
+
+    await pickFile(wrapper, new File([new Uint8Array([1, 2, 3])], "icon.png", { type: "image/png" }));
+
+    // The bytes go up as the request body — no JSON wrapping, no content-type rewrite.
+    expect(calls).toHaveLength(1);
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].path).toBe("/api/icons");
+    expect(calls[0].body).toBeInstanceOf(File);
+    expect(calls[0].body.name).toBe("icon.png");
+
+    // The picked image now owns the icon: the name select is disabled and the form says so.
+    expect(wrapper.text()).toContain("uploaded image in use");
+    const iconField = wrapper.findAll(".q-field").find((field) => field.text().includes("Icon"));
+    expect(iconField.classes()).toContain("q-field--disabled");
+
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    expect(calls[1].path).toBe("/api/tiles");
+    expect(calls[1].body.icon_asset_id).toBe(42);
+    expect(calls[1].body.icon).toBeUndefined(); // the API replaces the name with the asset
+  });
+
+  it("reports a rejected upload and keeps the name icon selectable", async () => {
+    const { calls } = mockFetch({
+      "POST /api/icons": { status: 413, payload: { error: "image larger than 512 KiB" } },
+      "POST /api/tiles": { status: 201, payload: { id: 99 } },
+    });
+    const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });
+
+    // A png the server refuses on size: the accept attribute let it through, the API did not.
+    await pickFile(wrapper, new File([new Uint8Array(2048)], "icon.png", { type: "image/png" }));
+
+    expect(calls).toHaveLength(1);
+    expect(document.body.textContent).toContain("image larger than 512 KiB");
+    const iconField = wrapper.findAll(".q-field").find((field) => field.text().includes("Icon"));
+    expect(iconField.classes()).not.toContain("q-field--disabled");
+
+    // Saving still goes out with the bundled glyph name, not a missing asset.
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+    expect(calls.at(-1).path).toBe("/api/tiles");
+    expect(calls.at(-1).body.icon).toBe("mdi-server");
+    expect(calls.at(-1).body.icon_asset_id).toBeUndefined();
   });
 
   it("updates the existing tile through PATCH when editing", async () => {

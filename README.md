@@ -61,9 +61,10 @@ Schema migrations in `db/migrations/` apply automatically at startup via `PRAGMA
 
 ## Tests
 
-The two suites are independent. The backend suite is `node --test test/` with no external runner.
+The suites are independent. The backend suite is `node --test test/` with no external runner.
 The frontend suite runs Vitest (`npm run test:web`) over `test-web/` in a jsdom environment; it
-needs no server, no port 4173 and no database — `fetch` is mocked with fixed payloads.
+needs no server, no port 4173 and no database — `fetch` is mocked with fixed payloads. A third pass,
+`npm run test:browser`, drives Chrome against the built app; see below.
 
 - `vitest.config.mjs` is deliberately separate from `vite.config.js`: that config carries app-build
   concerns (`build.outDir`, the dev proxy) which must not leak into or depend on the test run. The
@@ -77,6 +78,26 @@ needs no server, no port 4173 and no database — `fetch` is mocked with fixed p
   mock that throws on unmocked routes.
 - Tests assert behaviour, not markup: state transitions, submitted request bodies, dialog flows.
   No CSS or colour assertions.
+
+### Browser pass (`npm run test:browser`)
+
+The jsdom suite cannot paint. `test-browser/` drives a real Chrome against the built app and checks
+things only a browser can measure: MDI glyphs actually drawn from the webfont, the theme toggle changing
+computed colours on the dashboard and the panel, tile and tab geometry at 360/768/1440 px, and WCAG
+contrast ratios for both themes (printed as a report, not asserted to a target).
+
+```sh
+npm run build          # the pass serves web/dist through the real server
+CHROMIUM_BIN=/path/to/chrome npm run test:browser   # optional; otherwise system Chrome is found
+```
+
+- `puppeteer-core` (no browser download) finds Chrome via `CHROMIUM_BIN`, then macOS Chrome/Chromium,
+  `/usr/bin/google-chrome`, `/usr/bin/chromium`, `/usr/bin/chromium-browser`. With no browser found the
+  suite skips, so `npm test` and `npm run test:web` stay runnable anywhere.
+- Each file starts its own server on an ephemeral port (`PORT=0`) with a temporary data directory
+  (`DASHDELUXE_DATA_DIR`), so port 4173 and `data/` are never touched.
+- `test-browser/support.js` holds the launch, seeding, colour reading and WCAG helpers; `settle()` is
+  needed because Chrome finishes repainting a theme switch over a few frames.
 
 ## License
 

@@ -4,10 +4,16 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises } from "@vue/test-utils";
-import { h } from "vue";
-import { QLayout, QPageContainer } from "quasar";
 import AdminPanel from "../src/admin/AdminPanel.vue";
-import { buttonByText, cleanupMounts, mockFetch, mountWithQuasar, resetEnvironment, STATE } from "./support.js";
+import { buttonByText, cleanupMounts, mockFetch, mountInLayout, openSelect, resetEnvironment, STATE } from "./support.js";
+
+/** GET /api/icons payload: one image no tile uses and one two tiles still point at. */
+const ICON_LIST = {
+  entries: [
+    { id: 7, filename: "icon-a.png", mime_type: "image/png", byte_size: 20_480, in_use_by: 0, url: "/icons/icon-a.png", created_at: 1_700_000_000_000 },
+    { id: 8, filename: "icon-b.webp", mime_type: "image/webp", byte_size: 512, in_use_by: 2, url: "/icons/icon-b.webp", created_at: 1_700_000_001_000 },
+  ],
+};
 
 function panelRoutes(overrides = {}) {
   return {
@@ -42,21 +48,31 @@ describe("AdminPanel", () => {
     window.confirm = originalConfirm;
   });
 
-  /** Mounts AdminPanel inside a real QLayout + QPageContainer — its root q-page renders nothing
-   *  outside them (in the app it always sits under App.vue's layout) — with the session
-   *  authenticated, and collects the panel's "changed" emissions. Returns { wrapper, events, calls }. */
-  async function mountPanel(routes) {
+  /** Mounts AdminPanel with the session authenticated (mountInLayout supplies the layout its q-page
+   *  needs) and collects the panel's "changed" emissions. Returns { wrapper, events, calls }. */
+  async function mountPanel(routes, state = STATE) {
     const { calls } = mockFetch(routes);
     const events = [];
-    const Parent = {
-      setup() {
-        return () =>
-          h(QLayout, { view: "hHh lpR fFf" }, () => [h(QPageContainer, () => [h(AdminPanel, { state: STATE, onChanged: () => events.push("changed") })])]);
-      },
-    };
-    const wrapper = mountWithQuasar(Parent);
+    const wrapper = await mountInLayout(AdminPanel, { state, onChanged: () => events.push("changed") });
     await flushPromises(); // onMounted resolves the session
     return { wrapper, events, calls };
+  }
+
+  /** Types into the q-select labelled `labelText` so its @filter narrows the option list the way the
+   *  picker documents it (opening with an empty input shows every bundled glyph, so tests narrow first). */
+  async function typeIntoSelect(wrapper, labelText, text) {
+    const field = wrapper.findAll(".q-field").find((entry) => entry.text().includes(labelText));
+    expect(field, `field "${labelText}"`).toBeDefined();
+    await field.find("input").setValue(text);
+    await flushPromises();
+  }
+
+  /** Clicks the panel tab labelled `label` and lets its section load. */
+  async function openSection(wrapper, label) {
+    const tab = wrapper.findAll(".q-tab").find((entry) => entry.text() === label);
+    expect(tab, `tab "${label}"`).toBeDefined();
+    await tab.trigger("click");
+    await flushPromises();
   }
 
   it("renders the tile list from state under the Tiles section", async () => {
@@ -141,6 +157,138 @@ describe("AdminPanel", () => {
     await flushPromises();
 
     expect(calls.some((call) => call.method === "PATCH" && call.path === "/api/servers/2" && call.body.name === "pve")).toBe(true);
+  });
+
+  it("lists uploaded icons with their type, size and how many tiles use them", async () => {
+    const { wrapper, calls } = await mountPanel(panelRoutes({ "GET /api/icons": { payload: ICON_LIST } }));
+
+    await openSection(wrapper, "Uploaded icons");
+
+    expect(calls.some((call) => call.method === "GET" && call.path === "/api/icons")).toBe(true);
+    const rows = wrapper.findAll(".q-item");
+    expect(rows).toHaveLength(2);
+    expect(rows[0].text()).toContain("icon-a.png");
+    expect(rows[0].text()).toContain("image/png — 20.0 KiB — used by 0 tile(s)");
+    // Bytes under 1 KiB stay exact instead of showing a fraction.
+    expect(rows[1].text()).toContain("image/webp — 512 B — used by 2 tile(s)");
+    expect(rows[0].find("img").attributes("src")).toBe("/icons/icon-a.png");
+  });
+
+  it("deletes an icon no tile uses after confirmation, then reloads the list", async () => {
+    let iconLoads = 0;
+    const { wrapper, calls } = await mountPanel(
+      panelRoutes({
+        "GET /api/icons": () => {
+          iconLoads += 1;
+          return { payload: ICON_LIST };
+        },
+        "DELETE /api/icons/7": { payload: {} },
+      }),
+    );
+    await openSection(wrapper, "Uploaded icons");
+
+    // The trash button on the unused row; window.confirm is stubbed to true by beforeEach.
+    await wrapper.findAll(".q-item")[0].findAll("button")[0].trigger("click");
+    await flushPromises();
+
+    expect(calls.some((call) => call.method === "DELETE" && call.path === "/api/icons/7" && call.search === undefined)).toBe(true);
+    // An unused image needs no replacement pick, and the list is read again.
+    expect(wrapper.find(".q-select").exists()).toBe(false);
+    expect(iconLoads).toBe(2);
+  });
+
+  it("declines the delete and leaves an unused icon alone", async () => {
+    window.confirm = () => false;
+    const { wrapper, calls } = await mountPanel(panelRoutes({ "GET /api/icons": { payload: ICON_LIST }, "DELETE /api/icons/7": { payload: {} } }));
+    await openSection(wrapper, "Uploaded icons");
+
+    await wrapper.findAll(".q-item")[0].findAll("button")[0].trigger("click");
+    await flushPromises();
+
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+  });
+
+  it("makes an icon a tile still uses wait for a replacement, then deletes it with that fallback", async () => {
+    const { wrapper, calls } = await mountPanel(
+      panelRoutes({
+        "GET /api/icons": { payload: ICON_LIST },
+        "DELETE /api/icons/8": { payload: {} },
+      }),
+    );
+    await openSection(wrapper, "Uploaded icons");
+
+    // The second row is the image two tiles still point at.
+    await wrapper.findAll(".q-item")[1].findAll("button")[0].trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('Replace the icon of the 2 tile(s) using "icon-b.webp"');
+    const deleteButton = buttonByText(wrapper.element, "Delete image");
+    expect(deleteButton.disabled).toBe(true); // nothing picked yet
+
+    await typeIntoSelect(wrapper, "Replacement icon", "mdi-router");
+    const options = await openSelect(wrapper, "Replacement icon");
+    const names = options.map((option) => option.textContent.trim());
+    expect(names.every((name) => name.startsWith("mdi-router"))).toBe(true); // narrowed to what was typed
+    expect(names).toContain("mdi-router");
+    options[0].click();
+    await flushPromises();
+
+    expect(buttonByText(wrapper.element, "Delete image").disabled).toBe(false);
+    await buttonByText(wrapper.element, "Delete image").click();
+    await flushPromises();
+
+    // The fallback travels as a query parameter the API re-points the tiles at.
+    const deleteCall = calls.find((call) => call.method === "DELETE" && call.path === "/api/icons/8");
+    expect(deleteCall.search).toBe("?fallback_icon=mdi-router");
+  });
+
+  it("loads probe settings when the section opens and saves them through PATCH", async () => {
+    const { wrapper, calls } = await mountPanel(
+      panelRoutes({
+        "GET /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+        // The server answers with the values it kept, which differ from what was sent.
+        "PATCH /api/probe-settings": { payload: { interval_s: 45, timeout_ms: 3_000, gap_ms: 100 } },
+      }),
+    );
+    await openSection(wrapper, "Probing");
+
+    const numbers = () => Array.from(wrapper.element.querySelectorAll("input[type=number]")).map((input) => Number(input.value));
+    expect(numbers()).toEqual([300, 5_000, 250]); // fields show what the API holds, not a default
+
+    const inputs = wrapper.element.querySelectorAll("input[type=number]");
+    inputs[0].value = "60";
+    inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
+    inputs[1].value = "4000";
+    inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    const patch = calls.find((call) => call.method === "PATCH" && call.path === "/api/probe-settings");
+    expect(patch.body).toEqual({ interval_s: 60, timeout_ms: 4_000, gap_ms: 250 }); // numbers, not strings
+    expect(numbers()).toEqual([45, 3_000, 100]); // the answered values replace the form's
+  });
+
+  it("reports a rejected probe-settings save and keeps the typed values", async () => {
+    const { wrapper, calls } = await mountPanel(
+      panelRoutes({
+        "GET /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+        "PATCH /api/probe-settings": { status: 422, payload: { error: "interval_s must be at most 86400" } },
+      }),
+    );
+    await openSection(wrapper, "Probing");
+
+    const input = wrapper.element.querySelector("input[type=number]");
+    input.value = "99999";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    expect(document.body.textContent).toContain("interval_s must be at most 86400");
+    expect(calls.find((call) => call.method === "PATCH").body.interval_s).toBe(99_999);
+    expect(Number(wrapper.element.querySelector("input[type=number]").value)).toBe(99_999);
   });
 
   it("clears the audit log only after confirmation", async () => {

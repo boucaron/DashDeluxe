@@ -2,15 +2,18 @@
 // and mounting with Quasar registered exactly as src/main.js registers it (components, Notify and
 // Dark plugins, MDI v7 icon set) so internal icons and plugin state behave as in the app.
 
-import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
+import { h } from "vue";
 import { afterEach, vi } from "vitest";
-import { Dark, Notify, Quasar } from "quasar";
+import { Dark, Notify, QLayout, QPageContainer, Quasar } from "quasar";
 import mdiIconSet from "quasar/icon-set/mdi-v7.js";
+import { stopFollowingSystem, themePlugin } from "../src/theme.js";
 
-/** The plugins entry passed to every mount, mirroring src/main.js's app.use(Quasar, opts). It must
- *  stay a nested tuple: @vue/test-utils treats each element of global.plugins as its own plugin,
- *  so a flat [Quasar, opts] would install the options object and warn instead. */
-export const quasarPlugins = [[Quasar, { plugins: { Notify, Dark }, iconSet: mdiIconSet }]];
+/** The plugin entries passed to every mount, mirroring src/main.js: Quasar with its options (Dark is
+ *  auto-installed by Quasar itself and filtered out of any list we pass), then the app's own theme
+ *  plugin. Each element of global.plugins is its own plugin, so a flat [Quasar, opts] would install
+ *  the options object and warn instead. */
+export const quasarPlugins = [[Quasar, { plugins: { Notify }, iconSet: mdiIconSet }], themePlugin];
 
 // VTU 2.x replaced cleanup() with auto-unmount: every mount() registers with this hook, which
 // unmounts all of them after each test. Each test file gets a fresh module graph, so this runs
@@ -49,6 +52,19 @@ export function mountWithQuasar(component, { props = {} } = {}) {
   return wrapper;
 }
 
+/** Mounts `component` inside a real QLayout + QPageContainer with its mount promises flushed: Quasar's
+ *  q-page renders nothing outside a layout, so anything that lives under App.vue's layout needs one. */
+export async function mountInLayout(component, props = {}) {
+  const Root = {
+    setup() {
+      return () => h(QLayout, { view: "hHh lpR fFf" }, () => [h(QPageContainer, () => [h(component, props)])]);
+    },
+  };
+  const wrapper = mountWithQuasar(Root);
+  await flushPromises();
+  return wrapper;
+}
+
 /** Removes the host nodes mountWithQuasar() attached to; call it in afterEach. Component unmounting
  *  itself is handled by enableAutoUnmount above (running after this hook). */
 export function cleanupMounts() {
@@ -58,31 +74,46 @@ export function cleanupMounts() {
   mounted.length = 0;
 }
 
-/** Resets shared plugin/storage state between tests: Dark back to light with its media listener
- *  removed, an empty localStorage, and a known system preference. */
+/** Resets shared plugin/storage state between tests: Dark back to light with no media listener left
+ *  (tests that call initTheme() directly have no app to unmount, so nothing else removes it), an empty
+ *  localStorage, and a known system preference. */
 export function resetEnvironment() {
   Dark.set(false);
+  stopFollowingSystem();
   localStorage.clear();
   window.__setSystemDark(false);
 }
 
-/** Mocks global fetch from a route table keyed "METHOD /path". Routes map to a status/payload or a
- *  function returning one; an unmatched request throws so a missing mock fails the test loudly.
- *  Returns { calls, fetchImpl }; calls records { method, path, body } with parsed JSON bodies. */
+/** Mocks global fetch from a route table keyed "METHOD /path" (the query string is not part of the
+ *  key, so one route serves every variant of it). Routes map to a status/payload or a function
+ *  returning one; an unmatched request throws so a missing mock fails the test loudly.
+ *  Returns { calls, fetchImpl }; calls records { method, path, search, body }. A JSON body is parsed;
+ *  anything else (an uploaded icon is a File) is recorded as it was sent. */
 export function mockFetch(routes) {
   const calls = [];
   const fetchImpl = vi.fn(async (url, init = {}) => {
     const method = init.method ?? "GET";
-    const path = String(url).replace(/^https?:\/\/[^/]+/, "");
-    const key = `${method} ${path}`;
+    const target = new URL(String(url), "http://mock.internal");
+    const key = `${method} ${target.pathname}`;
     if (!(key in routes)) throw new Error(`unmocked fetch: ${key}`);
-    calls.push({ method, path, body: init.body === undefined ? undefined : JSON.parse(init.body) });
+    calls.push({ method, path: target.pathname, search: target.search || undefined, body: typeof init.body === "string" ? JSON.parse(init.body) : init.body });
     const resolved = typeof routes[key] === "function" ? routes[key]() : routes[key];
     const { status = 200, payload = {} } = resolved;
     return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(payload) };
   });
   vi.stubGlobal("fetch", fetchImpl);
   return { calls, fetchImpl };
+}
+
+/** Opens the q-select whose field carries `labelText` and returns its popup option elements. Raw DOM:
+ *  popups teleport to body while the component is attached to a real node, so they are not inside the
+ *  wrapper's element. Throws when no such field is rendered, which is a test mistake, not a claim. */
+export async function openSelect(wrapper, labelText) {
+  const field = wrapper.findAll(".q-field").find((entry) => entry.text().includes(labelText));
+  if (!field) throw new Error(`no q-field labelled "${labelText}" is rendered`);
+  await field.find(".q-field__control").trigger("click");
+  await flushPromises();
+  return Array.from(document.querySelectorAll(".q-menu .q-item")).filter((item) => item.textContent.trim() !== "");
 }
 
 /** Finds a rendered button by its visible label text (dialog content is teleported to body). */
