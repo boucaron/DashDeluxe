@@ -8,17 +8,27 @@
 // would be untestable with it. This fake reads window.__systemDark on every access; the exposed
 // __setSystemDark() flips it and fires registered listeners like a browser would.
 const mediaListeners = [];
+// Cumulative registration counters next to the live list: a leak shows up as `added` growing while
+// `live` does not come back down (see test-web/theme-lifecycle.test.js).
+let registered = 0;
+let unregistered = 0;
 window.matchMedia = (query) => ({
   media: query,
   get matches() {
     return query.includes("prefers-color-scheme") ? window.__systemDark === true : false;
   },
   addEventListener(type, cb) {
-    if (type === "change") mediaListeners.push({ query, cb });
+    if (type !== "change") return;
+    registered += 1;
+    mediaListeners.push({ query, cb });
   },
   removeEventListener(type, cb) {
+    if (type !== "change") return;
     const index = mediaListeners.findIndex((entry) => entry.query === query && entry.cb === cb);
-    if (index !== -1) mediaListeners.splice(index, 1);
+    if (index !== -1) {
+      mediaListeners.splice(index, 1);
+      unregistered += 1;
+    }
   },
   // Legacy listener API: Quasar's Dark plugin still uses addListener/removeListener.
   addListener(cb) {
@@ -28,6 +38,9 @@ window.matchMedia = (query) => ({
     this.removeEventListener("change", cb);
   },
 });
+
+/** Counts of matchMedia listener registrations, removals and how many are live right now. */
+window.__mediaListeners = () => ({ added: registered, removed: unregistered, live: mediaListeners.length });
 
 /** Sets the fake system preference and fires change listeners, like an OS theme switch. */
 window.__setSystemDark = (dark) => {

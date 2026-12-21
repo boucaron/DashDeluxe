@@ -18,10 +18,9 @@ describe("theme", () => {
     initTheme();
     expect(Dark.isActive).toBe(true);
     expect(document.body.classList.contains("body--dark")).toBe(true);
-    expect(Dark.mode).toBe("auto");
 
+    // Following is live: the OS switch alone applies, with no second initTheme().
     window.__setSystemDark(false);
-    initTheme();
     expect(Dark.isActive).toBe(false);
     expect(document.body.classList.contains("body--light")).toBe(true);
   });
