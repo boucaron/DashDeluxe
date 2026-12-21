@@ -1,0 +1,116 @@
+// App.vue: dashboard vs admin view selection from the path, tab switching driven by state.tabs,
+// and the dark-mode toggle in the header. fetch is mocked with a fixed /api/state payload; no live
+// server is involved.
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { flushPromises } from "@vue/test-utils";
+import { Dark } from "quasar";
+import App from "../src/App.vue";
+import { cleanupMounts, mockFetch, mountWithQuasar, resetEnvironment, STATE } from "./support.js";
+
+function dashboardRoutes() {
+  return {
+    "GET /api/state": { payload: STATE },
+    "GET /api/session": { payload: { authenticated: true } },
+  };
+}
+
+describe("App", () => {
+  // jsdom refuses location.pathname assignment (it treats it as a navigation), so App.vue's one
+  // read of the path is served by a replaceable stand-in object instead.
+  let originalLocation;
+
+  beforeEach(() => {
+    resetEnvironment();
+    originalLocation = window.location;
+  });
+
+  afterEach(() => {
+    cleanupMounts();
+    Object.defineProperty(window, "location", { value: originalLocation, configurable: true, writable: true });
+  });
+
+  function setLocation(pathname) {
+    Object.defineProperty(window, "location", { value: { ...originalLocation, pathname }, configurable: true, writable: true });
+  }
+
+  it("renders the dashboard with the tab bar and the active tab's tiles", async () => {
+    mockFetch(dashboardRoutes());
+    const wrapper = mountWithQuasar(App);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Homelab");
+    expect(wrapper.text()).toContain("Infrastructure");
+    expect(wrapper.text()).toContain("Media");
+    // Tab 0 is active: its tiles show, the other tab's do not.
+    expect(wrapper.text()).toContain("Proxmox");
+    expect(wrapper.text()).not.toContain("Jellyfin");
+  });
+
+  it("switches the tile grid when a tab is clicked", async () => {
+    mockFetch(dashboardRoutes());
+    const wrapper = mountWithQuasar(App);
+    await flushPromises();
+
+    const mediaTab = wrapper.findAll(".q-tab").find((tab) => tab.text() === "Media");
+    expect(mediaTab).toBeDefined();
+    await mediaTab.trigger("click");
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Jellyfin");
+    expect(wrapper.text()).not.toContain("Proxmox");
+  });
+
+  it("shows the admin panel when the path matches admin_path", async () => {
+    setLocation("/panel");
+    mockFetch(dashboardRoutes());
+    const wrapper = mountWithQuasar(App);
+    await flushPromises();
+
+    // The dashboard header is hidden at the admin path; the panel's own UI renders instead.
+    expect(wrapper.text()).toContain("Admin");
+    expect(wrapper.text()).toContain("Add tile");
+    expect(wrapper.find(".q-header").exists()).toBe(false);
+    expect(wrapper.text()).not.toContain("Homelab");
+  });
+
+  it("keeps the dashboard at any other path", async () => {
+    setLocation("/somewhere-else");
+    mockFetch(dashboardRoutes());
+    const wrapper = mountWithQuasar(App);
+    await flushPromises();
+
+    expect(wrapper.find(".q-header").exists()).toBe(true);
+    expect(wrapper.text()).toContain("Proxmox");
+  });
+
+  it("flips dark mode from the header toggle and reflects it in body state", async () => {
+    mockFetch(dashboardRoutes());
+    const wrapper = mountWithQuasar(App);
+    await flushPromises();
+
+    const nightButton = wrapper.find('button[aria-label="Switch to night mode"]');
+    expect(nightButton.exists()).toBe(true);
+    expect(Dark.isActive).toBe(false);
+
+    await nightButton.trigger("click");
+    await flushPromises();
+    expect(Dark.isActive).toBe(true);
+    expect(document.body.classList.contains("body--dark")).toBe(true);
+    // The toggle now offers the way back, driven by the same reactive state.
+    expect(wrapper.find('button[aria-label="Switch to day mode"]').exists()).toBe(true);
+
+    await wrapper.find('button[aria-label="Switch to day mode"]').trigger("click");
+    await flushPromises();
+    expect(Dark.isActive).toBe(false);
+    expect(document.body.classList.contains("body--light")).toBe(true);
+  });
+
+  it("reports a failed state load as a notification", async () => {
+    mockFetch({ "GET /api/state": { status: 500, payload: { error: "boom" } } });
+    mountWithQuasar(App);
+    await flushPromises();
+
+    expect(document.body.textContent).toContain("boom");
+  });
+});
