@@ -1,0 +1,88 @@
+// HTTP helpers: JSON responses, size-limited body reads, cookies, and the error type.
+
+/** Error carrying the status code to send back. */
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Writes a JSON response with no caching. */
+export function sendJson(res, status, body) {
+  const payload = Buffer.from(JSON.stringify(body), "utf8");
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "content-length": payload.length,
+    "cache-control": "no-store",
+  });
+  res.end(payload);
+}
+
+/** Reads the whole request body, rejecting anything above `limit` bytes. */
+export function readBody(req, limit) {
+  // A declared length over the limit is rejected before a single byte is read: destroying the
+  // socket mid-request would kill the connection before the handler could answer with 413.
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isInteger(declared) && declared > limit) {
+    return Promise.reject(new HttpError(413, "request body too large"));
+  }
+
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    let overrun = false;
+    req.on("data", (chunk) => {
+      // Without a content-length header the size is only known while reading. The request is then
+      // drained and dropped rather than destroyed, so the client still receives the 413 body.
+      if (overrun) return;
+      size += chunk.length;
+      if (size > limit) {
+        overrun = true;
+        reject(new HttpError(413, "request body too large"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(overrun ? Buffer.alloc(0) : Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+/** Reads and parses a JSON body. */
+export async function readJson(req, limit = 1024 * 1024) {
+  const raw = await readBody(req, limit);
+  if (raw.length === 0) return {};
+  try {
+    const parsed = JSON.parse(raw.toString("utf8"));
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new HttpError(400, "expected a JSON object");
+    }
+    return parsed;
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(400, "invalid JSON body");
+  }
+}
+
+/** Parses a Cookie header into a plain object. */
+export function parseCookies(header) {
+  const out = {};
+  if (!header) return out;
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0) continue;
+    out[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+  }
+  return out;
+}
+
+/** Sets the session cookie. HttpOnly and SameSite=Lax; no Secure because LAN use is plain HTTP. */
+export function setSessionCookie(res, token) {
+  res.appendHeader("set-cookie", `dd_session=${token}; Path=/; HttpOnly; SameSite=Lax`);
+}
+
+/** Clears the session cookie. */
+export function clearSessionCookie(res) {
+  res.appendHeader("set-cookie", "dd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+}

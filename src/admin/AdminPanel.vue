@@ -1,0 +1,415 @@
+<script setup>
+// Admin panel: owner login or first-run setup, then tabs, tiles, servers, uploaded icons,
+// probe settings, app settings and the log.
+
+import { computed, onMounted, ref, watch } from "vue";
+import { useQuasar } from "quasar";
+import TileForm from "./TileForm.vue";
+import { createIconPicker } from "./icon-picker.js";
+import * as api from "../api.js";
+
+const props = defineProps({ state: { type: Object, default: null } });
+const emit = defineEmits(["changed"]);
+
+const notify = useQuasar();
+const authenticated = ref(false);
+const password = ref("");
+const busy = ref(false);
+const section = ref("tiles");
+// Tile form state: "closed" hides it; otherwise it carries the tile being edited (null for a
+// new one) plus a sequence number. TileForm is keyed by that number, so every open mounts a
+// fresh copy whose fields initialise from the tile being edited.
+const form = ref({ kind: "closed", seq: 0 });
+let openSeq = 0; // bumped per open; only a key change can remount the form between opens
+const audit = ref([]);
+const icons = ref([]);
+// One pending icon delete at a time: the image awaiting its replacement, and the pick itself.
+const pendingIcon = ref(null);
+const fallbackIcon = ref("");
+const { options: fallbackOptions, filter: filterFallback } = createIconPicker();
+
+onMounted(async () => {
+  authenticated.value = (await api.getSession()).authenticated;
+});
+
+/** Runs an admin action and reports the outcome through a notification. */
+async function run(action) {
+  busy.value = true;
+  try {
+    await action();
+    emit("changed");
+  } catch (error) {
+    notify.notify({ type: "negative", message: error.message });
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function signIn() {
+  await run(async () => {
+    await (props.state?.needs_setup ? api.setup(password.value) : api.login(password.value));
+    // The session cookie is only set once the call resolves, so this is the sole point the
+    // panel may show as authenticated.
+    authenticated.value = true;
+  });
+  password.value = "";
+}
+
+async function signOut() {
+  await run(async () => {
+    await api.logout();
+    authenticated.value = false;
+  });
+}
+
+function newTab() {
+  const label = window.prompt("Tab name");
+  if (label) run(() => api.createTab(label.trim()));
+}
+
+function renameTab(tab) {
+  const label = window.prompt("Tab name", tab.label);
+  if (label) run(() => api.renameTab(tab.id, label.trim()));
+}
+
+function removeTab(tab) {
+  if (window.confirm(`Delete "${tab.label}" and its tiles?`)) run(() => api.deleteTab(tab.id));
+}
+
+function newServer() {
+  const name = window.prompt("Server name");
+  if (name) run(() => api.createServer(name.trim()));
+}
+
+function renameServer(server) {
+  const name = window.prompt("Server name", server.name);
+  if (name) run(() => api.renameServer(server.id, name.trim()));
+}
+
+function removeServer(server) {
+  if (window.confirm(`Delete "${server.name}"? Its tiles keep working and lose the label.`)) {
+    run(() => api.deleteServer(server.id));
+  }
+}
+
+function removeTile(tile) {
+  if (window.confirm(`Delete "${tile.label}"?`)) run(() => api.deleteTile(tile.id));
+}
+
+/** Wipes the audit log after an explicit confirmation; the server logs the wipe itself. */
+function clearLog() {
+  if (!window.confirm("Delete every audit entry? This cannot be undone.")) return;
+  run(async () => {
+    await api.clearAudit();
+    await loadAudit();
+  });
+}
+
+/** Opens the tile form for editing `tile`, or empty when null (adding a new one). */
+function openTileForm(tile) {
+  form.value = { kind: tile === null ? "new" : "edit", tile, seq: ++openSeq };
+}
+
+/** Hides the tile form; saving and cancelling both go through it. */
+function closeTileForm() {
+  form.value = { kind: "closed", seq: form.value.seq };
+}
+
+/** Closes the form and reloads state so the saved tile shows up. */
+function tileSaved() {
+  closeTileForm();
+  emit("changed");
+}
+
+/** Deletes an image no tile uses straight away; one tiles still use needs a replacement icon first. */
+function askDropIcon(icon) {
+  if (icon.in_use_by === 0) {
+    if (!window.confirm(`Delete "${icon.filename}"?`)) return;
+    run(async () => {
+      await api.deleteIcon(icon.id);
+      await loadIcons();
+    });
+    return;
+  }
+  pendingIcon.value = icon;
+  fallbackIcon.value = "";
+}
+
+/** Deletes the pending image and reassigns its tiles to the picked fallback icon. */
+function confirmDropIcon() {
+  const icon = pendingIcon.value;
+  run(async () => {
+    await api.deleteIcon(icon.id, fallbackIcon.value);
+    pendingIcon.value = null;
+    await loadIcons();
+  });
+}
+
+/** Loads the uploaded-icon list; opening the section and every delete go through it. */
+async function loadIcons() {
+  icons.value = (await api.listIcons()).entries;
+}
+
+/** Loads the audit list; opening the Log section and clearing the log go through it. */
+async function loadAudit() {
+  audit.value = (await api.listAudit()).entries;
+}
+
+/** Renders a byte count for the icon list; uploads cap at 512 KiB, so KiB stays exact enough. */
+function formatBytes(bytes) {
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+function tilesIn(tabId) {
+  return (props.state?.tiles ?? []).filter((tile) => tile.tab_id === tabId);
+}
+
+// Pre-grouped so each reorder button knows a tile's position and its tab's size without refiltering.
+const tabRows = computed(() => (props.state?.tabs ?? []).map((tab) => ({ tab, tiles: tilesIn(tab.id) })));
+
+/** Moves a tile one place inside its tab; the server renumbers ranks so they stay dense. */
+function moveTile(tile, delta) {
+  const index = tilesIn(tile.tab_id).findIndex((entry) => entry.id === tile.id);
+  run(() => api.setTileRank(tile.id, index + delta));
+}
+
+/** Moves a tab one place in the list; the server renumbers ranks so they stay dense. */
+function moveTab(tab, delta) {
+  const index = (props.state?.tabs ?? []).findIndex((entry) => entry.id === tab.id);
+  run(() => api.setTabRank(tab.id, index + delta));
+}
+
+const probe = ref({ interval_ms: 30_000, timeout_ms: 5_000, gap_ms: 250 });
+// App name and admin panel path, filled from state when the Settings tab opens.
+const settings = ref({ app_name: "", admin_path: "" });
+
+// One fetch path for every section entry: a tab click or header button only sets `section`,
+// and this loads whatever the newly-shown section needs, so fields always show current values.
+watch(section, async (name) => {
+  try {
+    if (name === "probe") probe.value = await api.getProbeSettings();
+    else if (name === "log") await loadAudit();
+    else if (name === "icons") await loadIcons();
+    else if (name === "settings") settings.value = { app_name: props.state?.app_name ?? "", admin_path: props.state?.admin_path ?? "" };
+  } catch (error) {
+    notify.notify({ type: "negative", message: error.message });
+  }
+});
+
+/** Saves the probe settings; the server validates and answers with the effective values. */
+function saveProbeSettings() {
+  run(async () => {
+    probe.value = await api.updateProbeSettings({
+      interval_ms: Number(probe.value.interval_ms),
+      timeout_ms: Number(probe.value.timeout_ms),
+      gap_ms: Number(probe.value.gap_ms),
+    });
+  });
+}
+
+/** Saves the app settings; the server validates and answers with the effective values. */
+function saveSettings() {
+  run(async () => {
+    settings.value = await api.updateSettings({ app_name: settings.value.app_name, admin_path: settings.value.admin_path });
+  });
+}
+</script>
+
+<template>
+  <q-page padding>
+    <div v-if="!authenticated" class="login">
+      <q-card flat bordered class="login-card">
+        <q-card-section>
+          <div class="text-h6">{{ state?.needs_setup ? "Create the owner password" : "Owner sign-in" }}</div>
+        </q-card-section>
+        <q-separator />
+        <q-card-section>
+          <q-input v-model="password" type="password" label="Password" dense filled autofocus
+            hint="At least 10 characters" @keyup.enter="signIn" />
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn color="primary" label="Continue" :loading="busy" @click="signIn" />
+        </q-card-actions>
+      </q-card>
+    </div>
+
+    <div v-else>
+      <div class="row items-center q-mb-md">
+        <div class="text-h6">Admin</div>
+        <q-space />
+        <q-btn flat label="Dashboard" :to="'/'" />
+        <q-btn flat label="Log" @click="section = 'log'" />
+        <q-btn flat label="Sign out" @click="signOut" />
+      </div>
+
+      <q-tabs v-model="section" dense class="q-mb-md bg-grey-2">
+        <q-tab name="tiles" label="Tiles" />
+        <q-tab name="tabs" label="Tabs and servers" />
+        <q-tab name="icons" label="Uploaded icons" />
+        <q-tab name="probe" label="Probing" />
+        <q-tab name="settings" label="Settings" />
+        <q-tab name="log" label="Log" />
+      </q-tabs>
+
+      <template v-if="section === 'tiles'">
+        <div v-for="row in tabRows" :key="row.tab.id" class="q-mb-lg">
+          <div class="text-subtitle1 q-mb-sm">{{ row.tab.label }}</div>
+          <div class="tile-row">
+            <q-card v-for="(tile, index) in row.tiles" :key="tile.id" flat bordered class="mini">
+              <q-card-section class="row items-center q-gutter-sm">
+                <img v-if="tile.icon_url" :src="tile.icon_url" class="mini-icon" alt="" />
+                <i v-else class="mdi mini-icon" :class="tile.icon"></i>
+                <div class="grow">
+                  <div>{{ tile.label }}</div>
+                  <div class="text-caption text-grey">{{ tile.url }}</div>
+                </div>
+                <q-btn flat dense icon="mdi-arrow-up" :disable="index === 0"
+                  @click="moveTile(tile, -1)" />
+                <q-btn flat dense icon="mdi-arrow-down" :disable="index === row.tiles.length - 1"
+                  @click="moveTile(tile, 1)" />
+                <q-btn flat dense icon="mdi-pencil" @click="openTileForm(tile)" />
+                <q-btn flat dense icon="mdi-trash-can" @click="removeTile(tile)" />
+              </q-card-section>
+            </q-card>
+          </div>
+        </div>
+        <q-btn color="primary" icon="mdi-plus" label="Add tile" @click="openTileForm(null)" />
+
+        <!-- Keyed by the open sequence so every add or edit mounts a fresh TileForm. -->
+        <TileForm v-if="form.kind !== 'closed'" :key="form.seq" :tile="form.tile"
+          :tabs="state?.tabs ?? []" :servers="state?.servers ?? []"
+          @saved="tileSaved" @cancelled="closeTileForm" />
+      </template>
+
+      <template v-if="section === 'tabs'">
+        <q-list bordered separator class="q-mb-md">
+          <q-item v-for="(tab, index) in state?.tabs ?? []" :key="tab.id">
+            <q-item-section>{{ tab.label }}</q-item-section>
+            <q-item-section side>
+              <q-btn flat dense icon="mdi-arrow-up" :disable="index === 0"
+                @click="moveTab(tab, -1)" />
+              <q-btn flat dense icon="mdi-arrow-down" :disable="index === (state?.tabs ?? []).length - 1"
+                @click="moveTab(tab, 1)" />
+              <q-btn flat dense icon="mdi-pencil" @click="renameTab(tab)" />
+              <q-btn flat dense icon="mdi-trash-can" @click="removeTab(tab)" />
+            </q-item-section>
+          </q-item>
+        </q-list>
+        <q-btn flat icon="mdi-plus" label="Add tab" class="q-mb-lg" @click="newTab" />
+
+        <div class="text-subtitle1 q-mb-sm">Servers</div>
+        <q-list bordered separator class="q-mb-md">
+          <q-item v-for="server in state?.servers ?? []" :key="server.id">
+            <q-item-section>{{ server.name }}</q-item-section>
+            <q-item-section side>
+              <q-btn flat dense icon="mdi-pencil" @click="renameServer(server)" />
+              <q-btn flat dense icon="mdi-trash-can" @click="removeServer(server)" />
+            </q-item-section>
+          </q-item>
+        </q-list>
+        <q-btn flat icon="mdi-plus" label="Add server" @click="newServer" />
+      </template>
+
+      <template v-if="section === 'icons'">
+        <div class="text-grey q-mb-sm">Uploads come from a tile form; images are stored under data/uploads. An image a tile still uses needs a replacement icon before it can be deleted.</div>
+        <q-list bordered separator>
+          <q-item v-for="icon in icons" :key="icon.id">
+            <q-item-section avatar>
+              <img :src="icon.url" class="icon-thumb" alt="" />
+            </q-item-section>
+            <q-item-section>
+              <div>{{ icon.filename }}</div>
+              <div class="text-caption text-grey">{{ icon.mime_type }} — {{ formatBytes(icon.byte_size) }} — used by {{ icon.in_use_by }} tile(s)</div>
+            </q-item-section>
+            <q-item-section side>
+              <q-btn flat dense icon="mdi-trash-can" @click="askDropIcon(icon)" />
+            </q-item-section>
+          </q-item>
+        </q-list>
+
+        <!-- One pending delete at a time: the fallback picker replaces the image on its tiles. -->
+        <q-card v-if="pendingIcon" flat bordered class="q-mt-md">
+          <q-card-section>
+            <div class="text-subtitle2 q-mb-sm">Replace the icon of the {{ pendingIcon.in_use_by }} tile(s) using "{{ pendingIcon.filename }}"</div>
+            <q-select v-model="fallbackIcon" :options="fallbackOptions" use-input dense filled
+              label="Replacement icon" hint="Pick from the bundled font; unknown names are rejected on delete"
+              @filter="filterFallback">
+              <template #option="{ opt, itemProps }">
+                <q-item v-bind="itemProps">
+                  <q-item-section avatar class="col-auto"><i class="mdi" :class="opt"></i></q-item-section>
+                  <q-item-section>{{ opt }}</q-item-section>
+                </q-item>
+              </template>
+            </q-select>
+            <div class="q-gutter-sm q-mt-sm">
+              <q-btn color="negative" label="Delete image" :disable="!fallbackIcon" @click="confirmDropIcon" />
+              <q-btn flat label="Cancel" @click="pendingIcon = null" />
+            </div>
+          </q-card-section>
+        </q-card>
+      </template>
+
+      <template v-if="section === 'probe'">
+        <div class="text-subtitle1 q-mb-sm">Probe loop</div>
+        <q-card flat bordered class="q-mb-md">
+          <q-card-section class="row q-col-gutter-md">
+            <div class="col-12 col-md-4">
+              <q-input v-model="probe.interval_ms" label="Interval between passes (ms)" type="number" dense filled min="1" />
+            </div>
+            <div class="col-12 col-md-4">
+              <q-input v-model="probe.timeout_ms" label="Per-target timeout (ms)" type="number" dense filled min="1" />
+            </div>
+            <div class="col-12 col-md-4">
+              <q-input v-model="probe.gap_ms" label="Gap between targets (ms)" type="number" dense filled min="1" />
+            </div>
+            <div class="col-12 text-caption text-grey">Changes apply from the next pass; a pass already running finishes on the values it started with.</div>
+            <div class="col-12">
+              <q-btn color="primary" label="Save" :loading="busy" @click="saveProbeSettings" />
+            </div>
+          </q-card-section>
+        </q-card>
+      </template>
+
+      <template v-if="section === 'settings'">
+        <q-card flat bordered>
+          <q-card-section class="row q-col-gutter-md">
+            <div class="col-12 col-md-6">
+              <q-input v-model="settings.app_name" label="Dashboard name" dense filled />
+            </div>
+            <div class="col-12 col-md-6">
+              <q-input v-model="settings.admin_path" label="Admin panel path" dense filled
+                hint="Starts with /, no whitespace, query or fragment. Changing it moves the admin URL; update your bookmark." />
+            </div>
+            <div class="col-12 text-caption text-grey">The dashboard publishes the current path on GET /api/state, so its Admin button always follows a change.</div>
+            <div class="col-12">
+              <q-btn color="primary" label="Save" :loading="busy" @click="saveSettings" />
+            </div>
+          </q-card-section>
+        </q-card>
+      </template>
+
+      <template v-if="section === 'log'">
+        <q-btn flat color="negative" icon="mdi-trash-can" label="Clear log" class="q-mb-md"
+          :disable="audit.length === 0" @click="clearLog" />
+        <q-list bordered separator>
+          <q-item v-for="entry in audit" :key="entry.id">
+            <q-item-section>
+              <div>{{ entry.action }}</div>
+              <div class="text-caption text-grey">{{ entry.entity }} {{ entry.entity_id ?? "" }} — {{ entry.detail ?? "" }}</div>
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </template>
+    </div>
+  </q-page>
+</template>
+
+<style scoped>
+.login { display: flex; justify-content: center; margin-top: 12vh; }
+.login-card { width: 380px; }
+.tile-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.mini { width: 300px; }
+.mini-icon { font-size: 28px; height: 28px; width: 28px; object-fit: contain; }
+.icon-thumb { height: 40px; width: 40px; object-fit: contain; }
+.grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+</style>

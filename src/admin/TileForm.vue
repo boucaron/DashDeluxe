@@ -1,0 +1,125 @@
+<script setup>
+// Form for one tile: label, URL, which tab and server it belongs to, and its icon (name or upload).
+
+import { computed, ref } from "vue";
+import { useQuasar } from "quasar";
+import { createIconPicker } from "./icon-picker.js";
+import * as api from "../api.js";
+
+const props = defineProps({
+  tile: { type: Object, default: null },
+  tabs: { type: Array, required: true },
+  servers: { type: Array, required: true },
+});
+const emit = defineEmits(["saved", "cancelled"]);
+
+const notify = useQuasar();
+
+const label = ref(props.tile?.label ?? "");
+const url = ref(props.tile?.url ?? "");
+const tabId = ref(props.tile?.tab_id ?? props.tabs[0]?.id ?? null);
+const serverId = ref(props.tile?.server_id ?? null);
+const icon = ref(props.tile?.icon ?? "mdi-server");
+const assetId = ref(props.tile?.icon_asset_id ?? null);
+const uploadFile = ref(null); // bound to the file input; cleared after every pick
+const busy = ref(false);
+
+// Picker shared with the admin panel's icon-delete fallback.
+const { iconOptions, filterIcons } = createIconPicker();
+
+const tabOptions = computed(() => props.tabs.map((tab) => ({ label: tab.label, value: tab.id })));
+const serverOptions = computed(() => props.servers.map((server) => ({ label: server.name, value: server.id })));
+
+/** Sends either an icon name or an uploaded image id; the API replaces the other one. */
+async function save() {
+  busy.value = true;
+  const payload = {
+    label: label.value.trim(),
+    url: url.value.trim(),
+    tab_id: tabId.value,
+    server_id: serverId.value,
+  };
+  if (assetId.value !== null) {
+    payload.icon_asset_id = assetId.value;
+  } else {
+    payload.icon = icon.value.trim();
+  }
+
+  try {
+    if (props.tile) await api.updateTile(props.tile.id, payload);
+    else await api.createTile(payload);
+    emit("saved");
+  } catch (error) {
+    // The API rejects unknown icon names and invalid fields; show its message instead of
+    // letting the rejection go unhandled.
+    notify.notify({ type: "negative", message: error.message });
+  } finally {
+    busy.value = false;
+  }
+}
+
+/** Uploads the picked file and points the tile at it. */
+async function upload(file) {
+  if (!file) return;
+  busy.value = true;
+  try {
+    assetId.value = (await api.uploadIcon(file)).id;
+  } catch (error) {
+    // The server refuses unsupported types and oversize images; show its message instead of
+    // letting the rejection go unhandled.
+    notify.notify({ type: "negative", message: error.message });
+  } finally {
+    uploadFile.value = null; // clear the pick so a rejected file does not linger in the input
+    busy.value = false;
+  }
+}
+</script>
+
+<template>
+  <q-card flat bordered>
+    <q-card-section>
+      <div class="text-h6">{{ tile ? "Edit tile" : "New tile" }}</div>
+    </q-card-section>
+    <q-separator />
+    <q-card-section class="row q-col-gutter-md">
+      <div class="col-12 col-md-6">
+        <q-input v-model="label" label="Label" dense filled />
+      </div>
+      <div class="col-12 col-md-6">
+        <q-input v-model="url" label="URL opened on click" dense filled type="url" />
+      </div>
+      <div class="col-12 col-md-4">
+        <q-select v-model="tabId" :options="tabOptions" emit-value map-options label="Tab" dense filled />
+      </div>
+      <div class="col-12 col-md-4">
+        <q-select v-model="serverId" :options="serverOptions" emit-value map-options dense filled clearable
+          label="Server (optional)" />
+      </div>
+      <div class="col-12 col-md-4">
+        <!-- use-input narrows the full generated list as the owner types; the value must be picked
+             from it, so an unknown name never reaches the save. The API checks the same list. -->
+        <q-select v-model="icon" :options="iconOptions" use-input dense filled
+          label="Icon" hint="Search the bundled font; unknown names are rejected on save"
+          :disable="assetId !== null" @filter="filterIcons">
+          <template #option="{ opt, itemProps }">
+            <q-item v-bind="itemProps">
+              <q-item-section avatar class="col-auto"><i class="mdi" :class="opt"></i></q-item-section>
+              <q-item-section>{{ opt }}</q-item-section>
+            </q-item>
+          </template>
+        </q-select>
+      </div>
+      <div class="col-12">
+        <q-file v-model="uploadFile" label="Or upload an image (png, jpeg, webp)" dense filled clearable
+          accept="image/png,image/jpeg,image/webp" @update:model-value="upload">
+          <template #prepend>{{ assetId !== null ? "uploaded image in use" : "" }}</template>
+        </q-file>
+      </div>
+    </q-card-section>
+    <q-separator />
+    <q-card-actions align="right">
+      <q-btn flat label="Cancel" @click="emit('cancelled')" />
+      <q-btn color="primary" label="Save" :loading="busy" @click="save" />
+    </q-card-actions>
+  </q-card>
+</template>
