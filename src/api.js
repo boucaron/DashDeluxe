@@ -95,7 +95,7 @@ export function getProbeSettings() {
   return request("GET", "/api/probe-settings");
 }
 
-/** Changes probe loop settings; each value is a positive integer number of milliseconds. */
+/** Changes probe loop settings; interval_s is seconds, timeout_ms and gap_ms are milliseconds. */
 export function updateProbeSettings(changes) {
   return request("PATCH", "/api/probe-settings", changes);
 }

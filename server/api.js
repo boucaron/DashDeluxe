@@ -115,7 +115,7 @@ function getState({ db, res }) {
   const servers = db.prepare("SELECT id, name FROM servers ORDER BY name").all();
   const tiles = db.prepare(
     `SELECT t.id, t.tab_id, t.label, t.icon, t.icon_asset_id, a.filename AS asset_filename,
-            t.url, t.server_id, s.name AS server_name, t.rank,
+            t.url, t.server_id, t.degraded_ms, s.name AS server_name, t.rank,
             st.state, st.status_code, st.latency_ms, st.detail, st.checked_at
        FROM tiles t
        LEFT JOIN icon_assets a ON a.id = t.icon_asset_id
@@ -216,28 +216,36 @@ function clearAudit({ db, res }) {
 
 // One hour: keeps a fat-fingered value from turning the loop into a hammer or a multi-year sleep.
 const PROBE_SETTING_MAX_MS = 3_600_000;
-// API name -> settings key: the probe loop reads the probe_* keys, the API keeps the short names.
-const PROBE_SETTING_KEYS = { interval_ms: "probe_interval_ms", timeout_ms: "probe_timeout_ms", gap_ms: "probe_gap_ms" };
+// The same one hour for the interval, in the seconds it is stored and validated in.
+const PROBE_INTERVAL_MAX_S = 3_600;
+// API field -> settings key, with the unit each is stored in. The interval between passes is a
+// coarse cadence and speaks seconds end to end; timeout and gap stay milliseconds (sub-second).
+const PROBE_SETTING_FIELDS = [
+  { name: "interval_s", settingKey: "probe_interval_s", max: PROBE_INTERVAL_MAX_S, unit: "seconds" },
+  { name: "timeout_ms", settingKey: "probe_timeout_ms", max: PROBE_SETTING_MAX_MS, unit: "milliseconds" },
+  { name: "gap_ms", settingKey: "probe_gap_ms", max: PROBE_SETTING_MAX_MS, unit: "milliseconds" },
+];
 
 /** Returns the effective probe settings, defaults filled in for keys never written. */
 function getProbeSettings({ db, res }) {
   sendJson(res, 200, probeSettings(db));
 }
 
-/** Changes probe loop settings; each value must be a positive integer number of milliseconds. */
+/** Changes probe loop settings; interval_s is seconds, timeout_ms and gap_ms milliseconds —
+ *  each a positive integer within its bound. */
 async function updateProbeSettings({ db, req, res, probes }) {
   const body = await readJson(req);
   const changes = [];
-  for (const [name, settingKey] of Object.entries(PROBE_SETTING_KEYS)) {
-    if (body[name] === undefined) continue;
-    const value = body[name];
+  for (const field of PROBE_SETTING_FIELDS) {
+    if (body[field.name] === undefined) continue;
+    const value = body[field.name];
     if (!Number.isInteger(value) || value < 1) {
-      throw new HttpError(400, `${name} must be a positive integer of milliseconds`);
+      throw new HttpError(400, `${field.name} must be a positive integer of ${field.unit}`);
     }
-    if (value > PROBE_SETTING_MAX_MS) {
-      throw new HttpError(400, `${name} must be at most ${PROBE_SETTING_MAX_MS}`);
+    if (value > field.max) {
+      throw new HttpError(400, `${field.name} must be at most ${field.max}`);
     }
-    changes.push([name, settingKey, value]);
+    changes.push([field.name, field.settingKey, value]);
   }
   if (changes.length === 0) throw new HttpError(400, "nothing to update");
 
@@ -375,6 +383,8 @@ async function createTile({ db, req, res }) {
   const icons = resolveIcons(db, body, null);
   if (!icons.icon && !icons.icon_asset_id) throw new HttpError(400, "a tile needs an icon name or an uploaded image");
   const serverId = optionalServer(db, body.server_id);
+  // Not sent means inherit the default; anything sent is validated before SQLite sees it.
+  const degradedMs = checkDegradedMs(body.degraded_ms ?? null);
   if (!db.prepare("SELECT id FROM tabs WHERE id = ?").get(tabId)) throw new HttpError(404, "tab not found");
 
   const now = Date.now();
@@ -383,9 +393,9 @@ async function createTile({ db, req, res }) {
   db.exec("BEGIN IMMEDIATE");
   try {
     const result = db.prepare(
-      `INSERT INTO tiles (tab_id, server_id, label, action_kind, url, icon, icon_asset_id, rank, created_at, updated_at)
-       VALUES (?, ?, ?, 'link', ?, ?, ?, ?, ?, ?)`,
-    ).run(tabId, serverId, label, url, icons.icon, icons.icon_asset_id, rank, now, now);
+      `INSERT INTO tiles (tab_id, server_id, label, action_kind, url, icon, icon_asset_id, degraded_ms, rank, created_at, updated_at)
+       VALUES (?, ?, ?, 'link', ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(tabId, serverId, label, url, icons.icon, icons.icon_asset_id, degradedMs, rank, now, now);
     record(db, "tile.create", "tiles", Number(result.lastInsertRowid), `${label} -> ${url}`);
     db.exec("COMMIT");
   } catch (error) {
@@ -404,6 +414,8 @@ async function updateTile({ db, req, res, params }) {
   const label = body.label === undefined ? row.label : requireString(body, "label");
   const url = body.url === undefined ? row.url : requireString(body, "url");
   const serverId = body.server_id === undefined ? row.server_id : optionalServer(db, body.server_id);
+  // Not sent keeps the current value; null switches the tile back to the default threshold.
+  const degradedMs = body.degraded_ms === undefined ? row.degraded_ms : checkDegradedMs(body.degraded_ms);
   const icons = (body.icon === undefined && body.icon_asset_id === undefined)
     ? { icon: row.icon, icon_asset_id: row.icon_asset_id }
     : resolveIcons(db, body, row);
@@ -413,8 +425,8 @@ async function updateTile({ db, req, res, params }) {
   db.exec("BEGIN IMMEDIATE");
   try {
     const changed = db.prepare(
-      `UPDATE tiles SET label = ?, url = ?, server_id = ?, icon = ?, icon_asset_id = ?, updated_at = ? WHERE id = ?`,
-    ).run(label, url, serverId, icons.icon, icons.icon_asset_id, Date.now(), id);
+      `UPDATE tiles SET label = ?, url = ?, server_id = ?, icon = ?, icon_asset_id = ?, degraded_ms = ?, updated_at = ? WHERE id = ?`,
+    ).run(label, url, serverId, icons.icon, icons.icon_asset_id, degradedMs, Date.now(), id);
     if (changed.changes === 0) throw new HttpError(404, "tile not found");
     record(db, "tile.update", "tiles", id, `${label} -> ${url}`);
     db.exec("COMMIT");
@@ -638,6 +650,19 @@ function checkAdminPath(value) {
   if (!value.startsWith("/")) throw new HttpError(400, "admin_path must start with /");
   if (/\s/.test(value)) throw new HttpError(400, "admin_path must not contain whitespace");
   if (value.includes("?") || value.includes("#")) throw new HttpError(400, "admin_path must not contain a query or fragment");
+  return value;
+}
+
+/** Validates a tile's degraded threshold: null (inherit the default) or an integer of
+ *  milliseconds within the column CHECK's range, matching how the probe settings validate. */
+function checkDegradedMs(value) {
+  if (value === null) return null;
+  if (!Number.isInteger(value) || value < 1) {
+    throw new HttpError(400, "degraded_ms must be null, or a positive integer of milliseconds");
+  }
+  if (value > PROBE_SETTING_MAX_MS) {
+    throw new HttpError(400, `degraded_ms must be at most ${PROBE_SETTING_MAX_MS}`);
+  }
   return value;
 }
 

@@ -4,17 +4,16 @@ import { HttpError } from "./http.js";
 import { getSetting } from "./store.js";
 
 // Defaults for the setting keys that have never been written, so an existing database keeps
-// running unchanged until the owner edits the values in the admin panel.
-export const PROBE_DEFAULTS = { interval_ms: 30_000, timeout_ms: 5_000, gap_ms: 250 };
-
-// A completed response slower than this is marked degraded: reachable but slow. A fixed value,
-// not a setting: one threshold for every target keeps the amber state comparable across tiles.
-const SLOW_RESPONSE_MS = 400;
+// running unchanged until the owner edits the values in the admin panel. degraded_ms is not a
+// setting key: it lives per tile on tiles.degraded_ms, and NULL there means this default. The
+// interval between passes is stored in seconds (probe_interval_s, default 300 ≈ five minutes);
+// timeout and gap stay in milliseconds because they are sub-second-scale values.
+export const PROBE_DEFAULTS = { interval_s: 300, timeout_ms: 5_000, gap_ms: 250, degraded_ms: 400 };
 
 /** The loop's tunables as they will run: stored settings win, defaults fill keys never written. */
 export function probeSettings(db) {
   return {
-    interval_ms: Number(getSetting(db, "probe_interval_ms") ?? PROBE_DEFAULTS.interval_ms),
+    interval_s: Number(getSetting(db, "probe_interval_s") ?? PROBE_DEFAULTS.interval_s),
     timeout_ms: Number(getSetting(db, "probe_timeout_ms") ?? PROBE_DEFAULTS.timeout_ms),
     gap_ms: Number(getSetting(db, "probe_gap_ms") ?? PROBE_DEFAULTS.gap_ms),
   };
@@ -33,11 +32,13 @@ export function startProbes(db) {
     if (stopped) return;
     try {
       const tiles = db.prepare(
-        "SELECT id, url FROM tiles WHERE action_kind = 'link' AND url IS NOT NULL ORDER BY tab_id, rank, id",
+        "SELECT id, url, degraded_ms FROM tiles WHERE action_kind = 'link' AND url IS NOT NULL ORDER BY tab_id, rank, id",
       ).all();
       for (const tile of tiles) {
         if (stopped) break;
-        writeStatus(db, tile.id, await check(tile.url, settings.timeout_ms));
+        // The threshold comes from the row already selected: NULL inherits the default.
+        const degradedMs = tile.degraded_ms ?? PROBE_DEFAULTS.degraded_ms;
+        writeStatus(db, tile.id, await check(tile.url, settings.timeout_ms, degradedMs));
         await sleep(settings.gap_ms);
       }
     } finally {
@@ -46,12 +47,13 @@ export function startProbes(db) {
   }
 
   // Self-rescheduling instead of setInterval: each pass arms the next one with the interval read
-  // at that moment, so a changed probe_interval_ms takes effect on the following pass without
-  // restarting the process. An in-flight pass keeps running to its end on the old values.
-  function arm(delayMs) {
+  // at that moment, so a changed probe_interval_s takes effect on the following pass without
+  // restarting the process. An in-flight pass keeps running to its end on the old values. The
+  // stored interval is seconds; setTimeout wants milliseconds, so the conversion happens here, once.
+  function arm(intervalS) {
     // Clearing first keeps the single-pending-pass invariant: only one timer is ever live.
     if (timer !== null) clearTimeout(timer);
-    timer = setTimeout(fire, delayMs);
+    timer = setTimeout(fire, intervalS * 1_000);
   }
 
   async function fire() {
@@ -59,7 +61,7 @@ export function startProbes(db) {
     // survive it, and an unawaited rejection would otherwise take the process down.
     inFlight = runOnce().catch((error) => console.error("probe pass failed:", error));
     await inFlight;
-    if (!stopped) arm(probeSettings(db).interval_ms);
+    if (!stopped) arm(probeSettings(db).interval_s);
   }
 
   void fire();
@@ -76,14 +78,14 @@ export function startProbes(db) {
   // A running pass is left alone: it finishes on its old values and arms the next pass itself.
   function applySettings() {
     if (stopped || inFlight !== null) return;
-    arm(probeSettings(db).interval_ms);
+    arm(probeSettings(db).interval_s);
   }
 
   return { stop, applySettings };
 }
 
-/** Probes one URL and returns the fields for its tile_status row. */
-async function check(url, timeoutMs) {
+/** Probes one URL and returns the fields for its tile_status row, judged against degradedMs. */
+async function check(url, timeoutMs, degradedMs) {
   const started = Date.now();
   try {
     const response = await fetch(url, {
@@ -97,9 +99,11 @@ async function check(url, timeoutMs) {
     return {
       // Any HTTP answer means the target is reachable, so the status code alone no longer marks
       // a tile degraded (a protected 401 is healthy-but-protected); slowness earns the amber.
-      state: latencyMs >= SLOW_RESPONSE_MS ? "degraded" : "up",
+      state: latencyMs >= degradedMs ? "degraded" : "up",
       status_code: response.status,
       latency_ms: latencyMs,
+      // The threshold that produced this row, so the row stays self-explaining after a retune.
+      degraded_ms: degradedMs,
       detail: null,
     };
   } catch (error) {
@@ -108,6 +112,7 @@ async function check(url, timeoutMs) {
       state: "down",
       status_code: null,
       latency_ms: null,
+      degraded_ms: null,
       detail: describe(error),
     };
   }
@@ -116,16 +121,17 @@ async function check(url, timeoutMs) {
 /** Writes (or replaces) the status row for a tile. */
 function writeStatus(db, tileId, result) {
   db.prepare(
-    `INSERT INTO tile_status (tile_id, state, probe, status_code, latency_ms, detail, checked_at)
-     VALUES (?, ?, 'host', ?, ?, ?, ?)
+    `INSERT INTO tile_status (tile_id, state, probe, status_code, latency_ms, degraded_ms, detail, checked_at)
+     VALUES (?, ?, 'host', ?, ?, ?, ?, ?)
      ON CONFLICT (tile_id) DO UPDATE SET
        state = excluded.state,
        probe = excluded.probe,
        status_code = excluded.status_code,
        latency_ms = excluded.latency_ms,
+       degraded_ms = excluded.degraded_ms,
        detail = excluded.detail,
        checked_at = excluded.checked_at`,
-  ).run(tileId, result.state, result.status_code, result.latency_ms, result.detail, Date.now());
+  ).run(tileId, result.state, result.status_code, result.latency_ms, result.degraded_ms, result.detail, Date.now());
 }
 
 function describe(error) {

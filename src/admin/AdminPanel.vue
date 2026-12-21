@@ -179,7 +179,7 @@ function moveTab(tab, delta) {
   run(() => api.setTabRank(tab.id, index + delta));
 }
 
-const probe = ref({ interval_ms: 30_000, timeout_ms: 5_000, gap_ms: 250 });
+const probe = ref({ interval_s: 300, timeout_ms: 5_000, gap_ms: 250 });
 // App name and admin panel path, filled from state when the Settings tab opens.
 const settings = ref({ app_name: "", admin_path: "" });
 
@@ -200,7 +200,7 @@ watch(section, async (name) => {
 function saveProbeSettings() {
   run(async () => {
     probe.value = await api.updateProbeSettings({
-      interval_ms: Number(probe.value.interval_ms),
+      interval_s: Number(probe.value.interval_s),
       timeout_ms: Number(probe.value.timeout_ms),
       gap_ms: Number(probe.value.gap_ms),
     });
@@ -354,7 +354,7 @@ function saveSettings() {
         <q-card flat bordered class="q-mb-md">
           <q-card-section class="row q-col-gutter-md">
             <div class="col-12 col-md-4">
-              <q-input v-model="probe.interval_ms" label="Interval between passes (ms)" type="number" dense filled min="1" />
+              <q-input v-model="probe.interval_s" label="Interval between passes (seconds)" type="number" dense filled min="1" hint="Default 300 (about 5 minutes)" />
             </div>
             <div class="col-12 col-md-4">
               <q-input v-model="probe.timeout_ms" label="Per-target timeout (ms)" type="number" dense filled min="1" />

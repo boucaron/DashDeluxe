@@ -19,6 +19,7 @@ const label = ref(props.tile?.label ?? "");
 const url = ref(props.tile?.url ?? "");
 const tabId = ref(props.tile?.tab_id ?? props.tabs[0]?.id ?? null);
 const serverId = ref(props.tile?.server_id ?? null);
+const degradedMs = ref(props.tile?.degraded_ms ?? null);
 const icon = ref(props.tile?.icon ?? "mdi-server");
 const assetId = ref(props.tile?.icon_asset_id ?? null);
 const uploadFile = ref(null); // bound to the file input; cleared after every pick
@@ -38,6 +39,8 @@ async function save() {
     url: url.value.trim(),
     tab_id: tabId.value,
     server_id: serverId.value,
+    // Blank means inherit the default; the API rejects anything else it cannot use.
+    degraded_ms: degradedMs.value === null || String(degradedMs.value).trim() === "" ? null : Number(degradedMs.value),
   };
   if (assetId.value !== null) {
     payload.icon_asset_id = assetId.value;
@@ -94,6 +97,10 @@ async function upload(file) {
       <div class="col-12 col-md-4">
         <q-select v-model="serverId" :options="serverOptions" emit-value map-options dense filled clearable
           label="Server (optional)" />
+      </div>
+      <div class="col-12 col-md-4">
+        <q-input v-model="degradedMs" type="number" dense filled min="1" placeholder="default (400 ms)"
+          label="Slow threshold for this tile (ms)" hint="Only this entry turns amber above it; blank uses the default (400 ms)" />
       </div>
       <div class="col-12 col-md-4">
         <!-- use-input narrows the full generated list as the owner types; the value must be picked
