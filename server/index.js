@@ -45,7 +45,8 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`DashDeluxe listening on http://${HOST}:${PORT}`);
+  // PORT may be 0, which asks the OS for an ephemeral port, so report the bound port.
+  console.log(`DashDeluxe listening on http://${HOST}:${server.address().port}`);
   if (!fs.existsSync(webDir)) {
     console.log("web/dist is missing: run `npm run build`, or use `npm run dev:web` for the dev server");
   }

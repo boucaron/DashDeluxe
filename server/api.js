@@ -671,7 +671,11 @@ function checkAdminPath(value) {
 }
 
 /** Validates a tile's degraded threshold: null (inherit the default) or an integer of
- *  milliseconds within the column CHECK's range, matching how the probe settings validate. */
+ *  milliseconds within the column CHECK's range, matching how the probe settings validate.
+ *  This is the authoritative check — it names the field in its error, where SQLite can only report
+ *  its own constraint text. Migration 005 gives the column the same rule (typeof() = 'integer'), so
+ *  a fractional value cannot be stored even by a writer that skips this function; that agreement is
+ *  a backstop, not a reason to relax anything here. */
 function checkDegradedMs(value) {
   if (value === null) return null;
   if (!Number.isInteger(value) || value < 1) {
