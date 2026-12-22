@@ -170,18 +170,20 @@ async function setup({ db, req, res }) {
   if (password.length < 10) throw new HttpError(400, "password must be at least 10 characters");
 
   db.exec("BEGIN IMMEDIATE");
+  let token;
   try {
     db.prepare("INSERT INTO admin_auth (id, password_hash, updated_at) VALUES (1, ?, ?)")
       .run(await hashPassword(password), Date.now());
     record(db, "auth.setup", "admin_auth", 1, null);
-    const token = createSession(db);
+    token = createSession(db);
     db.exec("COMMIT");
-    setSessionCookie(res, token);
-    sendJson(res, 201, { ok: true });
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+  // Sent only after COMMIT: a failed commit rolls back, so the client must not see success.
+  setSessionCookie(res, token);
+  sendJson(res, 201, { ok: true });
 }
 
 async function login({ db, req, res }) {
@@ -222,16 +224,18 @@ function listAudit({ db, res }) {
  *  was anything to remove; no automatic rotation or purge exists by design. */
 function clearAudit({ db, res }) {
   db.exec("BEGIN IMMEDIATE");
+  let removed;
   try {
     const changed = db.prepare("DELETE FROM audit_log").run();
+    removed = changed.changes;
     if (changed.changes > 0) record(db, "audit.clear", "audit_log", null, `${changed.changes} entries removed`);
     db.exec("COMMIT");
-    // Sent inside the transaction because the removed count is computed there.
-    sendJson(res, 200, { ok: true, removed: changed.changes });
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+  // Sent only after COMMIT: a failed commit rolls back, so the client must not see success.
+  sendJson(res, 200, { ok: true, removed });
 }
 
 // --- probe settings ---
@@ -376,6 +380,7 @@ async function setTabRank({ db, req, res, params }) {
   if (!db.prepare("SELECT id FROM tabs WHERE id = ?").get(id)) throw new HttpError(404, "tab not found");
 
   db.exec("BEGIN IMMEDIATE");
+  let at;
   try {
     // The list without the moved tab, in its current order. Splicing the tab back in at the
     // target keeps every other tab's relative order and hands out dense ranks 0..n-1.
@@ -383,18 +388,19 @@ async function setTabRank({ db, req, res, params }) {
       .map((row) => row.id)
       .filter((tabId) => tabId !== id);
     // A rank past the end means the last position, so the UI cannot push a tab out of the list.
-    const at = Math.min(Math.max(body.rank, 0), order.length);
+    at = Math.min(Math.max(body.rank, 0), order.length);
     order.splice(at, 0, id);
 
     const update = db.prepare("UPDATE tabs SET rank = ?, updated_at = ? WHERE id = ?");
     order.forEach((tabId, index) => update.run(index, Date.now(), tabId));
     record(db, "tab.rank", "tabs", id, `rank ${at}`);
     db.exec("COMMIT");
-    sendJson(res, 200, { ok: true, rank: at });
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+  // Sent only after COMMIT: a failed commit rolls back, so the client must not see success.
+  sendJson(res, 200, { ok: true, rank: at });
 }
 
 // --- tiles ---
@@ -514,6 +520,7 @@ async function setTileRank({ db, req, res, params }) {
   if (tabId === null) throw new HttpError(404, "tile not found");
 
   db.exec("BEGIN IMMEDIATE");
+  let at;
   try {
     // The tab without the moved tile, in its current order. Splicing the tile back in at the target
     // keeps every other tile's relative order and hands out dense ranks 0..n-1.
@@ -521,19 +528,19 @@ async function setTileRank({ db, req, res, params }) {
       .map((row) => row.id)
       .filter((tileId) => tileId !== id);
     // A rank past the end means the last position, so the UI cannot push a tile out of the tab.
-    const at = Math.min(Math.max(body.rank, 0), order.length);
+    at = Math.min(Math.max(body.rank, 0), order.length);
     order.splice(at, 0, id);
 
     const update = db.prepare("UPDATE tiles SET rank = ?, updated_at = ? WHERE id = ?");
     order.forEach((tileId, index) => update.run(index, Date.now(), tileId));
     record(db, "tile.rank", "tiles", id, `rank ${at}`);
     db.exec("COMMIT");
-    // Sent inside the transaction because the landed rank is computed there (setup does the same).
-    sendJson(res, 200, { ok: true, rank: at });
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
+  // Sent only after COMMIT: a failed commit rolls back, so the client must not see success.
+  sendJson(res, 200, { ok: true, rank: at });
 }
 
 // --- servers ---

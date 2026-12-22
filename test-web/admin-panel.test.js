@@ -85,6 +85,21 @@ describe("AdminPanel", () => {
     expect(buttonByText(wrapper.element, "Add tile")).toBeDefined();
   });
 
+  it("reports a failed session load as a notification and stays on the sign-in form", async () => {
+    // App.vue's load() pattern: the first fetch failing surfaces through a notification, and the
+    // panel keeps the unauthenticated view. Mounting cleanly is part of the assertion: the test
+    // framework fails on an unhandled rejection, so no rejection escapes onMounted.
+    const { calls } = mockFetch(panelRoutes({ "GET /api/session": { status: 500, payload: { error: "boom" } } }));
+    const wrapper = await mountInLayout(AdminPanel, { state: STATE });
+    await flushPromises(); // onMounted's session fetch rejects and is caught
+
+    expect(document.body.textContent).toContain("boom");
+    // Still unauthenticated: the sign-in card is shown, not the admin UI.
+    expect(wrapper.text()).toContain("Owner sign-in");
+    expect(wrapper.text()).not.toContain("Add tile");
+    expect(calls.some((call) => call.method === "GET" && call.path === "/api/session")).toBe(true);
+  });
+
   it("Dashboard button is a real link to / (vue-router is not installed; :to would render inert)", async () => {
     const { wrapper } = await mountPanel(panelRoutes());
 

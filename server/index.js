@@ -47,7 +47,14 @@ const probes = startProbes(db);
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
+    let url;
+    try {
+      url = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
+    } catch {
+      // A Host header that cannot serve as a URL base (whitespace, control characters) makes the
+      // absolute URL invalid: a bad request, answered like the other bad-request 400s, not a 500.
+      throw new HttpError(400, "malformed request URL");
+    }
     if (await handleApi(req, res, url, db, probes)) return;
     if (url.pathname.startsWith("/icons/")) {
       serveIcon(res, url.pathname, req.method);

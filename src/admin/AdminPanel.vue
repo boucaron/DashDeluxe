@@ -32,7 +32,13 @@ const fallbackIcon = ref("");
 const { options: fallbackOptions, filter: filterFallback } = createIconPicker();
 
 onMounted(async () => {
-  authenticated.value = (await api.getSession()).authenticated;
+  // Same handling as App.vue's load(): a failed first fetch reports through a notification instead
+  // of becoming an unhandled rejection, leaving the owner on the sign-in form either way.
+  try {
+    authenticated.value = (await api.getSession()).authenticated;
+  } catch (error) {
+    notify.notify({ type: "negative", message: error.message });
+  }
 });
 
 /** Runs an admin action and reports the outcome through a notification. */
