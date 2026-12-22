@@ -81,7 +81,6 @@ describe("http round trip", () => {
     const response = await request(base, "GET", "/api/state");
     assert.equal(response.status, 200);
     assert.equal(response.json.needs_setup, true);
-    assert.equal(response.json.authenticated, false);
     assert.equal(response.json.app_name, "DashDeluxe");
     assert.deepEqual(response.json.tiles, []);
   });

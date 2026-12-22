@@ -3,7 +3,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { HttpError, parseCookies, readBody, readJson, sendJson, setSessionCookie, clearSessionCookie } from "./http.js";
+import { HttpError, isLoopbackAddress, parseCookies, readBody, readJson, sendJson, setSessionCookie, clearSessionCookie } from "./http.js";
 import { uploadsDir } from "./db.js";
 import { createSession, destroySession, hashPassword, loginThrottled, clearLoginAttempts, purgeExpiredSessions, sessionFor, verifyPassword } from "./auth.js";
 import { getSetting, needsSetup, record, setSetting } from "./store.js";
@@ -100,7 +100,12 @@ function matchPath(pattern, pathname) {
   const params = {};
   for (let i = 0; i < expected.length; i += 1) {
     if (expected[i].startsWith(":")) {
-      params[expected[i].slice(1)] = decodeURIComponent(actual[i]);
+      try {
+        params[expected[i].slice(1)] = decodeURIComponent(actual[i]);
+      } catch {
+        // A malformed percent-encoding matches no route, so the request gets the 404 below.
+        return null;
+      }
     } else if (expected[i] !== actual[i]) {
       return null;
     }
@@ -116,20 +121,22 @@ function getState({ db, res }) {
   const tiles = db.prepare(
     `SELECT t.id, t.tab_id, t.label, t.icon, t.icon_asset_id, a.filename AS asset_filename,
             t.url, t.server_id, t.degraded_ms, s.name AS server_name, t.rank,
-            st.state, st.status_code, st.latency_ms, st.detail, st.checked_at
+            st.state, st.status_code, st.latency_ms, st.checked_at
        FROM tiles t
        LEFT JOIN icon_assets a ON a.id = t.icon_asset_id
        LEFT JOIN servers s     ON s.id = t.server_id
        LEFT JOIN tile_status st ON st.tile_id = t.id
       ORDER BY t.tab_id, t.rank, t.id`,
   ).all().map((tile) => ({ ...tile, icon_url: tile.asset_filename ? `/icons/${tile.asset_filename}` : null }));
+  // tile_status.detail (probe error text, possibly containing internal hostnames) stays in the
+  // database; the public payload must not carry it. The frontend shows only state, status_code
+  // and latency_ms, so nothing else needs dropping.
 
   sendJson(res, 200, {
     app_name: getSetting(db, "app_name"),
     // admin_path is published on purpose: it is a path choice, not a security control.
     admin_path: getSetting(db, "admin_path"),
     needs_setup: needsSetup(db),
-    authenticated: false,
     tabs,
     servers,
     tiles,
@@ -142,6 +149,12 @@ function sessionState({ db, req, res }) {
 }
 
 async function setup({ db, req, res }) {
+  // Setup writes the owner password and is the only write that works before an owner exists.
+  // The server listens on 0.0.0.0 by default, so until then any LAN client could reach it; only
+  // the machine itself may claim the instance.
+  if (!isLoopbackAddress(req.socket.remoteAddress)) {
+    throw new HttpError(403, "setup is only allowed from localhost");
+  }
   if (!needsSetup(db)) throw new HttpError(409, "owner already exists");
   const body = await readJson(req);
   const password = requireString(body, "password");
@@ -661,13 +674,19 @@ function checkIconName(name) {
   return name;
 }
 
-/** Rejects an admin panel path the SPA cannot match: it must start with / and carry no
- *  whitespace, query or fragment, because the app compares window.location.pathname to it. */
+/** Rejects an admin panel path the SPA cannot match: it must start with /, not be the root
+ *  path, and carry no whitespace, query or fragment, because the app compares
+ *  window.location.pathname to it. Trailing slashes are stripped before returning, so the
+ *  stored value (and every comparison against it) uses the normalized form; App.vue strips
+ *  trailing slashes from the pathname the same way, so /panel/ still opens the panel. */
 function checkAdminPath(value) {
   if (!value.startsWith("/")) throw new HttpError(400, "admin_path must start with /");
   if (/\s/.test(value)) throw new HttpError(400, "admin_path must not contain whitespace");
   if (value.includes("?") || value.includes("#")) throw new HttpError(400, "admin_path must not contain a query or fragment");
-  return value;
+  // Only-slash paths are rejected before the strip below: "/" would make the entire app the
+  // admin panel and leave the dashboard unreachable.
+  if (/^\/+$/.test(value)) throw new HttpError(400, "admin_path must not be / (only slashes)");
+  return value.replace(/\/+$/, "");
 }
 
 /** Validates a tile's degraded threshold: null (inherit the default) or an integer of

@@ -172,6 +172,45 @@ describe("probe rules", () => {
     assert.ok(typeof row.detail === "string" && row.detail.length > 0, "a timeout should say why");
   });
 
+  it("marks a huge-body target up without buffering the whole body", async () => {
+    // A target that streams 64 MB, one 64 KB chunk per tick: far too much to wait for, and far
+    // too much to buffer whole if the probe ever read the body to its end.
+    const chunk = Buffer.alloc(64 * 1_024, 0x61);
+    const totalChunks = 1_024; // 64 MB at 64 KB per chunk
+    let sentChunks = 0;
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      const timer = setInterval(() => {
+        if (sentChunks >= totalChunks || res.destroyed || res.writableEnded) {
+          clearInterval(timer);
+          return;
+        }
+        res.write(chunk);
+        sentChunks += 1;
+      }, 1);
+      res.on("close", () => clearInterval(timer));
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const url = `http://127.0.0.1:${server.address().port}/`;
+    try {
+      const started = Date.now();
+      const pass = await runPass([{ label: "huge body", url, degradedMs: 60_000 }]);
+      const row = pass.get("huge body");
+      const elapsed = Date.now() - started;
+      assert.equal(row.state, "up");
+      assert.equal(row.status_code, 200);
+      assert.ok(Number.isInteger(row.latency_ms) && row.latency_ms >= 0);
+      // The check answers off the headers/first bytes: streaming 64 MB at this pace takes tens
+      // of seconds, so a fast finish proves the body was not read to its end.
+      assert.ok(elapsed < 5_000, `probe took ${elapsed} ms against a streamed 64 MB body`);
+      assert.ok(sentChunks < totalChunks, "the probe drained the whole body instead of cancelling it");
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   it("marks an unreachable target down and says where the check ran from", async () => {
     const pass = await runPass([{ label: "unreachable", url: `${await unreachableOrigin()}/`, degradedMs: null }]);
 

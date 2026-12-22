@@ -1,0 +1,175 @@
+// Static serving through server/index.js, spawned from a copy of the repo layout in a temp dir:
+// the built app is served with an index.html fallback, non-GET methods are 405, percent-encoded
+// path traversal that resolves outside the build folder is 404, and a missing build answers 503.
+//
+// The copy exists so the tests do not depend on this checkout having run `npm run build` (web/dist
+// is gitignored): a synthetic web/dist makes the 200/405/traversal cases deterministic, and
+// removing it mid-run exercises the 503 branch without touching the real checkout.
+
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { after, before, describe, it } from "node:test";
+import { cleanupDataDir, openDb } from "./support/harness.mjs";
+
+const repoRoot = path.resolve(import.meta.dirname, "..");
+
+let copyRoot;
+let server;
+let base;
+let port;
+
+before(async () => {
+  // The harness data dir backs the child too (it inherits DASHDELUXE_DATA_DIR). The seeded
+  // example tiles point at other machines and the child probes every link tile on its first
+  // pass; clearing them keeps that pass empty and the test free of network waits.
+  const seedless = openDb();
+  seedless.exec("DELETE FROM tiles");
+  seedless.close();
+
+  copyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dashdeluxe-static-"));
+  // Only relative imports and node: builtins are involved, so these files are the whole app.
+  fs.cpSync(path.join(repoRoot, "server"), path.join(copyRoot, "server"), { recursive: true });
+  fs.cpSync(path.join(repoRoot, "db"), path.join(copyRoot, "db"), { recursive: true });
+  fs.copyFileSync(path.join(repoRoot, "icons.generated.js"), path.join(copyRoot, "icons.generated.js"));
+  fs.mkdirSync(path.join(copyRoot, "web", "dist"), { recursive: true });
+  fs.writeFileSync(
+    path.join(copyRoot, "web", "dist", "index.html"),
+    "<!doctype html><html><body>copied build</body></html>",
+  );
+
+  server = await startServer();
+  base = server.base;
+  port = Number(new URL(base).port);
+});
+
+after(async () => {
+  if (server) await stopServer(server);
+  cleanupDataDir();
+  if (copyRoot) fs.rmSync(copyRoot, { recursive: true, force: true });
+});
+
+/** Spawns the copied server/index.js with PORT=0 and resolves once it has printed the port. */
+function startServer() {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["server/index.js"], {
+      cwd: copyRoot,
+      env: { ...process.env, PORT: "0", HOST: "127.0.0.1" },
+    });
+    let output = "";
+    const giveUp = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`server did not start:\n${output}`));
+    }, 15_000);
+
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      output += chunk;
+      const match = output.match(/listening on http:\/\/127\.0\.0\.1:(\d+)/);
+      if (!match) return;
+      clearTimeout(giveUp);
+      resolve({ child, base: `http://127.0.0.1:${match[1]}` });
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      output += chunk;
+    });
+    child.once("exit", (code) => {
+      clearTimeout(giveUp);
+      reject(new Error(`server exited with code ${code}:\n${output}`));
+    });
+  });
+}
+
+/** SIGTERM reaches the graceful shutdown in index.js: probes stop, then the server and database close. */
+function stopServer({ child }) {
+  return new Promise((resolve) => {
+    const force = setTimeout(() => child.kill("SIGKILL"), 5_000);
+    child.once("exit", () => {
+      clearTimeout(force);
+      resolve();
+    });
+    child.kill("SIGTERM");
+  });
+}
+
+/** One request through node:http so the path reaches the server verbatim (fetch normalizes). */
+function rawRequest(method, pathname) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, path: pathname, method }, (res) => {
+      let body = "";
+      res.on("data", (chunk) => { body += chunk; });
+      res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+describe("static serving", () => {
+  it("serves the built app and falls back to index.html for client routes", async () => {
+    const root = await fetch(`${base}/`);
+    assert.equal(root.status, 200);
+    assert.match(root.headers.get("content-type"), /text\/html/);
+    assert.match(await root.text(), /copied build/);
+
+    // An unknown path is not a file, so the SPA gets index.html and routes client-side.
+    const clientRoute = await fetch(`${base}/some/client/route`);
+    assert.equal(clientRoute.status, 200);
+    assert.match(clientRoute.headers.get("content-type"), /text\/html/);
+
+    // HEAD is allowed like GET: the status answers, the body stays empty.
+    const head = await fetch(`${base}/`, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(await head.text(), "");
+  });
+
+  it("answers 405 to methods other than GET and HEAD", async () => {
+    for (const [method, pathname] of [["POST", "/"], ["PUT", "/panel"], ["DELETE", "/assets/x.js"], ["PATCH", "/"]]) {
+      const response = await fetch(`${base}${pathname}`, { method });
+      assert.equal(response.status, 405, `${method} ${pathname}`);
+      assert.deepEqual(await response.json(), { error: "method not allowed" });
+    }
+  });
+
+  it("rejects percent-encoded traversal that resolves outside the build folder", async () => {
+    // Encoded slashes survive URL parsing, then decodeURIComponent turns "..%2f" into a real
+    // parent segment; the resolved path escapes web/dist, so the request is a 404.
+    const out = await rawRequest("GET", "/..%2fserver%2findex.js");
+    assert.equal(out.status, 404);
+    assert.deepEqual(JSON.parse(out.body), { error: "not found" });
+
+    // Deeper and mixed-case variants behave the same, including one aimed at package.json.
+    const deeper = await rawRequest("GET", "/assets/..%2f..%2fpackage.json");
+    assert.equal(deeper.status, 404);
+    const upper = await fetch(`${base}/..%2F..%2Fpackage.json`);
+    assert.equal(upper.status, 404);
+    const upperBody = await upper.text();
+    assert.deepEqual(JSON.parse(upperBody), { error: "not found" });
+
+    // No server source leaked into any answer.
+    for (const body of [out.body, deeper.body, upperBody]) {
+      assert.ok(!body.includes("DashDeluxe"), "a source file leaked into the response");
+    }
+  });
+
+  it("answers 503 for the app while the build folder is missing, API and 405 unaffected", async () => {
+    fs.rmSync(path.join(copyRoot, "web", "dist"), { recursive: true, force: true });
+
+    const missing = await fetch(`${base}/`);
+    assert.equal(missing.status, 503);
+    assert.match((await missing.json()).error, /not built/);
+
+    // The method gate runs before the build check, so a POST is still a 405 without a build.
+    const post = await fetch(`${base}/`, { method: "POST" });
+    assert.equal(post.status, 405);
+
+    // The API never depends on the build folder.
+    const state = await fetch(`${base}/api/state`);
+    assert.equal(state.status, 200);
+    assert.equal((await state.json()).needs_setup, true);
+  });
+});

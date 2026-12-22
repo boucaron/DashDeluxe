@@ -1,6 +1,5 @@
 // Background status probes: one HTTP check per tile, written into tile_status.
 
-import { HttpError } from "./http.js";
 import { getSetting } from "./store.js";
 
 // Defaults for the setting keys that have never been written, so an existing database keeps
@@ -93,8 +92,17 @@ async function check(url, timeoutMs, degradedMs) {
       redirect: "follow",
       signal: AbortSignal.timeout(timeoutMs),
     });
-    // Drain so the socket is released instead of lingering.
-    await response.arrayBuffer();
+    // The check needs the status code and latency, not the body: read one chunk and cancel.
+    // Cancelling releases the socket instead of letting it linger, and keeps a tile that points
+    // at a huge file from being buffered into memory whole.
+    if (response.body !== null) {
+      const reader = response.body.getReader();
+      try {
+        await reader.read();
+      } finally {
+        await reader.cancel();
+      }
+    }
     const latencyMs = Date.now() - started;
     return {
       // Any HTTP answer means the target is reachable, so the status code alone no longer marks
@@ -135,7 +143,6 @@ function writeStatus(db, tileId, result) {
 }
 
 function describe(error) {
-  if (error instanceof HttpError) return error.message;
   const cause = error.cause ?? error;
   // A Node/undici failure carries either a string code (ECONNREFUSED) or a numeric errno,
   // so the message is what to show when there is no readable code.

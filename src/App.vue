@@ -14,8 +14,10 @@ const activeTab = ref(0);
 // Reactive dark state, so the toggle icon follows $q.dark without extra wiring.
 const darkMode = computed(() => notify.dark.isActive);
 
-// The admin path is published by the API, so this only picks which view to show; access is the session.
-const isAdmin = computed(() => window.location.pathname === (state.value?.admin_path ?? "/panel"));
+// The admin path is published by the API, so this only picks which view to show; access is the
+// session. The API stores admin_path without trailing slashes, and the pathname is stripped the
+// same way, so visiting /panel/ opens the panel like /panel does.
+const isAdmin = computed(() => window.location.pathname.replace(/\/+$/, "") === (state.value?.admin_path ?? "/panel"));
 
 onMounted(load);
 

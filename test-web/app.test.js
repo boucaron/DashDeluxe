@@ -74,6 +74,17 @@ describe("App", () => {
     expect(wrapper.text()).not.toContain("Homelab");
   });
 
+  it("shows the admin panel at the path with a trailing slash too", async () => {
+    setLocation("/panel/");
+    mockFetch(dashboardRoutes());
+    const wrapper = mountWithQuasar(App);
+    await flushPromises();
+
+    // The pathname is stripped of trailing slashes before the comparison, so /panel/ matches.
+    expect(wrapper.text()).toContain("Add tile");
+    expect(wrapper.find(".q-header").exists()).toBe(false);
+  });
+
   it("keeps the dashboard at any other path", async () => {
     setLocation("/somewhere-else");
     mockFetch(dashboardRoutes());

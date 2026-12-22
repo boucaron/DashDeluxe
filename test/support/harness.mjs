@@ -14,6 +14,9 @@ import { once } from "node:events";
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "dashdeluxe-test-"));
 process.env.DASHDELUXE_DATA_DIR = dataDir;
 
+/** The temp data dir the harness created: server modules resolve paths under it (uploads, db files). */
+export const tempDataDir = dataDir;
+
 const { open } = await import("../../server/db.js");
 const { handleApi } = await import("../../server/api.js");
 

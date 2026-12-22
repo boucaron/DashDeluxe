@@ -6,10 +6,8 @@ tabs, with background HTTP status probes and a single-owner admin panel. Node ba
 
 ## Requirements
 
-- Node.js — a known mismatch, flagged rather than resolved: `package.json` engines says `>= 22`,
-  while the project is developed and verified against Node 26. The engines floor looks wrong rather
-  than generous: the backend's `node:sqlite` needs `--experimental-sqlite` on Node 22.x and runs
-  unflagged only from Node 23.4. Raising engines or restating the tested floor is an owner decision.
+- Node.js 23.4+ — the backend's `node:sqlite` runs unflagged only from Node 23.4, so `package.json`
+  engines sets that floor (the project is developed and verified against Node 26).
 - npm, with dependencies pinned to exact versions
 
 ## Install, build, run

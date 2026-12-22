@@ -40,7 +40,8 @@ const server = http.createServer(async (req, res) => {
   } catch (error) {
     const status = error instanceof HttpError ? error.status : 500;
     if (!(error instanceof HttpError)) console.error("request failed:", error);
-    if (!res.headersSent) sendJson(res, status, { error: error.message });
+    // Only HttpError messages are meant for clients; anything else stays in the server log.
+    if (!res.headersSent) sendJson(res, status, { error: error instanceof HttpError ? error.message : "internal error" });
   }
 });
 
@@ -71,7 +72,14 @@ function serveWeb(res, pathname, method) {
     return;
   }
 
-  const relative = decodeURIComponent(pathname).replace(/^\/+/, "");
+  let relative;
+  try {
+    relative = decodeURIComponent(pathname);
+  } catch {
+    // A malformed percent-encoding cannot name a file under web/dist.
+    throw new HttpError(404, "not found");
+  }
+  relative = relative.replace(/^\/+/, "");
   const candidate = path.resolve(webDir, relative);
   // A request may contain ../ segments; anything resolving outside web/dist is rejected.
   if (candidate !== webDir && !candidate.startsWith(webDir + path.sep)) throw new HttpError(404, "not found");
@@ -87,8 +95,29 @@ function serveWeb(res, pathname, method) {
 }
 
 function sendFile(res, status, contentType, file) {
-  res.writeHead(status, { "content-type": contentType, "cache-control": "no-store" });
-  fs.createReadStream(file).pipe(res);
+  const stream = fs.createReadStream(file);
+  // The file can disappear between the existsSync check above and the open (a delete racing a
+  // fetch), and open failures surface asynchronously: an error listener alone is not enough, since
+  // the event would throw without one and take the server down. The header goes out with the first
+  // chunk, so an open failure can still answer 404; a read failure after bytes are out truncates
+  // the response and drops the connection.
+  let headersWritten = false;
+  const writeHeader = () => {
+    if (headersWritten) return;
+    headersWritten = true;
+    res.writeHead(status, { "content-type": contentType, "cache-control": "no-store" });
+  };
+  // A file that opens but is empty never emits data; pipe ends the response either way, and the
+  // header must still carry the content type.
+  stream.on("end", writeHeader);
+  stream.on("data", writeHeader);
+  stream.on("error", (error) => {
+    console.error("file read failed:", error);
+    stream.destroy();
+    if (!headersWritten) sendJson(res, 404, { error: "file not found" });
+    else res.destroy();
+  });
+  stream.pipe(res);
 }
 
 // A probe may be mid-write when shutdown starts: wait for it before closing the database.

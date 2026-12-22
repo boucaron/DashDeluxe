@@ -72,7 +72,11 @@ export function parseCookies(header) {
   for (const part of header.split(";")) {
     const index = part.indexOf("=");
     if (index < 0) continue;
-    out[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+    try {
+      out[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+    } catch {
+      // A malformed percent-encoding means the cookie is unreadable: treat it as absent.
+    }
   }
   return out;
 }
@@ -85,4 +89,12 @@ export function setSessionCookie(res, token) {
 /** Clears the session cookie. */
 export function clearSessionCookie(res) {
   res.appendHeader("set-cookie", "dd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
+}
+
+/** Whether a socket address is loopback: 127.0.0.1, ::1, or an IPv4-mapped loopback such as
+ *  ::ffff:127.0.0.1. Used to keep first-run setup on the machine itself. */
+export function isLoopbackAddress(address) {
+  if (typeof address !== "string") return false;
+  const bare = address.startsWith("::ffff:") ? address.slice("::ffff:".length) : address;
+  return bare === "127.0.0.1" || bare === "::1";
 }

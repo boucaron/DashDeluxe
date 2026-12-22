@@ -54,11 +54,6 @@ export function destroySession(db, token) {
   db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(hashToken(token));
 }
 
-/** Removes every session, used when the owner password changes. */
-export function destroyAllSessions(db) {
-  db.exec("DELETE FROM sessions");
-}
-
 /** Deletes expired sessions; called opportunistically so the table does not grow. */
 export function purgeExpiredSessions(db) {
   db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
