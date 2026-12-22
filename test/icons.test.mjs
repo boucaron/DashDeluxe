@@ -1,5 +1,6 @@
-// Icon upload and delete: the mime gate (415), the 512 KiB size cap (413), the empty-upload
-// refusal, and the fallback_icon reassignment flow (409 without a fallback, 200 with one).
+// Icon upload and delete: the mime gate (415), the magic-byte gate against the declared type
+// (415), the 512 KiB size cap (413), the empty-upload refusal, and the fallback_icon
+// reassignment flow (409 without a fallback, 200 with one).
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -13,6 +14,18 @@ const UPLOAD_LIMIT = 524_288; // mirrors server/api.js's UPLOAD_LIMIT and the ic
 let db;
 let api;
 let cookie;
+
+// The leading bytes each accepted format must start with, mirroring the signatures in server/api.js.
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const JPEG_SIG = Buffer.from([0xff, 0xd8, 0xff, 0xe0]);
+const WEBP_SIG = Buffer.concat([Buffer.from("RIFF"), Buffer.alloc(4), Buffer.from("WEBP")]);
+
+/** `total` bytes of `kind` starting with that format's signature: signature first, filler after. */
+function imageBytes(kind, total) {
+  const sig = { png: PNG_SIG, jpeg: JPEG_SIG, webp: WEBP_SIG }[kind];
+  assert.ok(total >= sig.length);
+  return Buffer.concat([sig, Buffer.alloc(total - sig.length, 1)]);
+}
 
 before(async () => {
   db = openDb();
@@ -86,18 +99,35 @@ describe("icon upload", () => {
     assert.deepEqual(assetState(), before);
   });
 
+  it("rejects bytes that do not match the declared type with 415", async () => {
+    const before = assetState();
+    // Every pairing of one format's bytes with another format's declared type is refused.
+    const mismatched = [
+      ["image/png", JPEG_SIG],
+      ["image/jpeg", PNG_SIG],
+      ["image/webp", JPEG_SIG],
+      ["image/png", Buffer.from("RIFF\u0000\u0000\u0000\u0000WEBP")],
+    ];
+    for (const [mime, bytes] of mismatched) {
+      const response = await upload(mime, bytes);
+      assert.equal(response.status, 415, `${mime} accepted wrong bytes`);
+      assert.match(response.json.error, /does not match/);
+    }
+    assert.deepEqual(assetState(), before);
+  });
+
   it("accepts png, jpeg and webp, normalizing the header before the lookup", async () => {
-    const png = await upload("image/png", Buffer.alloc(64, 1));
+    const png = await upload("image/png", imageBytes("png", 64));
     assert.equal(png.status, 201, JSON.stringify(png.json));
     assert.match(png.json.filename, /^icon-[0-9a-f-]+\.png$/);
     assert.equal(png.json.url, `/icons/${png.json.filename}`);
 
     // A parameter after the mime is ignored, and the header is case-insensitive.
-    const jpeg = await upload("IMAGE/JPEG; charset=binary", Buffer.alloc(32, 2));
+    const jpeg = await upload("IMAGE/JPEG; charset=binary", imageBytes("jpeg", 32));
     assert.equal(jpeg.status, 201, JSON.stringify(jpeg.json));
     assert.match(jpeg.json.filename, /^icon-[0-9a-f-]+\.jpg$/);
 
-    const webp = await upload(" image/webp ", Buffer.alloc(16, 3));
+    const webp = await upload(" image/webp ", imageBytes("webp", 16));
     assert.equal(webp.status, 201, JSON.stringify(webp.json));
     assert.match(webp.json.filename, /^icon-[0-9a-f-]+\.webp$/);
 
@@ -114,7 +144,7 @@ describe("icon upload", () => {
 
   it("caps uploads at 512 KiB and refuses an empty body", async () => {
     // Exactly at the cap is stored; the CHECK allows byte_size <= 524288.
-    const atCap = await upload("image/png", Buffer.alloc(UPLOAD_LIMIT, 4));
+    const atCap = await upload("image/png", imageBytes("png", UPLOAD_LIMIT));
     assert.equal(atCap.status, 201, JSON.stringify(atCap.json));
     assert.equal(db.prepare("SELECT byte_size AS s FROM icon_assets WHERE id = ?").get(atCap.json.id).s, UPLOAD_LIMIT);
 
@@ -136,7 +166,7 @@ describe("icon upload", () => {
     const anonymous = await fetch(`${api.base}/api/icons`, {
       method: "POST",
       headers: { "content-type": "image/png" },
-      body: Buffer.alloc(16, 6),
+      body: imageBytes("png", 16),
     });
     assert.equal(anonymous.status, 401);
   });
@@ -144,7 +174,7 @@ describe("icon upload", () => {
   it("lists uploads with their in-use count and URL", async () => {
     const tabId = await createTab("Icon users");
     const tileId = await createTile(tabId);
-    const uploaded = await upload("image/png", Buffer.alloc(48, 7));
+    const uploaded = await upload("image/png", imageBytes("png", 48));
     assert.equal(uploaded.status, 201);
 
     // Point the tile at the upload: one field replaces the other.
@@ -172,7 +202,7 @@ describe("icon delete", () => {
     const tabId = await createTab("Fallback needed");
     const first = await createTile(tabId);
     const second = await createTile(tabId);
-    const uploaded = await upload("image/png", Buffer.alloc(24, 8));
+    const uploaded = await upload("image/png", imageBytes("png", 24));
     assert.equal(uploaded.status, 201);
     for (const tileId of [first, second]) {
       const switched = await request(api.base, "PATCH", `/api/tiles/${tileId}`, {
@@ -199,7 +229,7 @@ describe("icon delete", () => {
   it("reassigns every using tile to the fallback, trims it, and removes the file", async () => {
     const tabId = await createTab("Fallback applied");
     const tileIds = [await createTile(tabId), await createTile(tabId)];
-    const uploaded = await upload("image/png", Buffer.alloc(20, 9));
+    const uploaded = await upload("image/png", imageBytes("png", 20));
     assert.equal(uploaded.status, 201);
     for (const tileId of tileIds) {
       const switched = await request(api.base, "PATCH", `/api/tiles/${tileId}`, {
@@ -229,7 +259,7 @@ describe("icon delete", () => {
   });
 
   it("deletes an unused icon outright and 404s for an unknown id", async () => {
-    const uploaded = await upload("image/png", Buffer.alloc(12, 10));
+    const uploaded = await upload("image/png", imageBytes("png", 12));
     assert.equal(uploaded.status, 201);
 
     // No tiles use it: a fallback is neither needed nor applied.

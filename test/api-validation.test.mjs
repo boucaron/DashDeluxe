@@ -129,6 +129,33 @@ describe("api validation", () => {
     assert.equal(db.prepare("SELECT typeof(degraded_ms) AS t FROM tiles WHERE id = ?").get(whole).t, "integer");
   });
 
+  it("accepts http and https urls and rejects everything else on create and update", async () => {
+    const tabId = await createTab("Urls");
+    // Both allowed schemes, in either case, are accepted through the API.
+    const http = await createTile(tabId, { url: "http://127.0.0.1:9/" });
+    const https = await createTile(tabId, { url: "HTTPS://Proxmox.Local:8006/" });
+    assert.equal((await stateTiles()).get(http).url, "http://127.0.0.1:9/");
+    assert.equal((await stateTiles()).get(https).url, "HTTPS://Proxmox.Local:8006/");
+
+    // javascript: and data: urls would reach window.open unfiltered, so both create and
+    // update refuse them with 400, and neither write lands.
+    for (const bad of ["javascript:alert(1)", "data:text/html,<script>alert(1)</script>", "//127.0.0.1:9/relative", "/relative", "ftp://127.0.0.1/"]) {
+      const created = await request(api.base, "POST", "/api/tiles", {
+        body: { tab_id: tabId, label: "Bad url", url: bad, icon: "mdi-server" },
+        cookie,
+      });
+      assert.equal(created.status, 400, `create accepted ${bad}`);
+      assert.match(created.json.error, /url/, `create error does not name the field for ${bad}`);
+
+      const updated = await request(api.base, "PATCH", `/api/tiles/${http}`, { body: { url: bad }, cookie });
+      assert.equal(updated.status, 400, `update accepted ${bad}`);
+      assert.match(updated.json.error, /url/, `update error does not name the field for ${bad}`);
+    }
+    // The refused writes did not reach the row or the table.
+    assert.equal((await stateTiles()).get(http).url, "http://127.0.0.1:9/");
+    assert.equal(db.prepare("SELECT count(*) AS c FROM tiles WHERE label = 'Bad url'").get().c, 0);
+  });
+
   it("moves a tile to another tab and renumbers the tab it leaves densely", async () => {
     const from = await createTab("Moving from");
     const to = await createTab("Moving to");

@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { clearLoginAttempts, loginThrottled } from "../server/auth.js";
+import { clearLoginAttempts, loginAttemptsSize, loginThrottled } from "../server/auth.js";
 import { cleanupDataDir, createOwner, openDb, request, startApiServer } from "./support/harness.mjs";
 
 const PASSWORD = "throttle-test-password";
@@ -98,5 +98,28 @@ describe("login throttling", () => {
       assert.equal(loginThrottled(address), false);
     }
     assert.equal(loginThrottled(address), true);
+  });
+
+  it("prunes expired addresses once the map grows past the sweep threshold", (t) => {
+    t.mock.timers.enable({ apis: ["Date"] });
+    const start = Date.now();
+    t.mock.timers.setTime(start);
+
+    // The map is module-level and shared with the tests above; start from a clean slate.
+    clearLoginAttempts("127.0.0.1");
+    clearLoginAttempts("203.0.113.7");
+    clearLoginAttempts("203.0.113.8");
+
+    // Many one-off addresses, each hitting the throttle once: enough to cross the sweep
+    // threshold (128 in auth.js) without any of them returning.
+    for (let i = 0; i < 200; i += 1) {
+      assert.equal(loginThrottled(`198.51.100.${i}`), false);
+    }
+    assert.equal(loginAttemptsSize(), 200);
+
+    // Past the window, the next call sweeps every expired entry and only the caller is left.
+    t.mock.timers.setTime(start + WINDOW_MS + 1);
+    assert.equal(loginThrottled("198.51.100.254"), false);
+    assert.equal(loginAttemptsSize(), 1);
   });
 });

@@ -8,6 +8,14 @@ export class HttpError extends Error {
   }
 }
 
+/** Headers on every response the server sends: browsers must not sniff content types, and the
+ *  app (dashboard and admin panel) must never be framed. The frontend embeds itself nowhere, so
+ *  a blanket DENY costs nothing; SameSite=Lax on the session cookie already covers the CSRF side. */
+export const SECURITY_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "x-frame-options": "DENY",
+};
+
 /** Writes a JSON response with no caching. */
 export function sendJson(res, status, body) {
   const payload = Buffer.from(JSON.stringify(body), "utf8");
@@ -15,6 +23,7 @@ export function sendJson(res, status, body) {
     "content-type": "application/json; charset=utf-8",
     "content-length": payload.length,
     "cache-control": "no-store",
+    ...SECURITY_HEADERS,
   });
   res.end(payload);
 }

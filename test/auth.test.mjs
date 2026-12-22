@@ -36,12 +36,12 @@ function tokenHash(token) {
 }
 
 describe("auth", () => {
-  it("stores a scrypt hash on setup, never the password", () => {
+  it("stores a scrypt hash on setup, never the password", async () => {
     const row = db.prepare("SELECT password_hash FROM admin_auth WHERE id = 1").get();
     assert.notEqual(row.password_hash, PASSWORD);
     assert.match(row.password_hash, /^scrypt:16384:8:1:[0-9a-f]+:[0-9a-f]+$/);
-    assert.equal(verifyPassword(PASSWORD, row.password_hash), true);
-    assert.equal(verifyPassword("some other password", row.password_hash), false);
+    assert.equal(await verifyPassword(PASSWORD, row.password_hash), true);
+    assert.equal(await verifyPassword("some other password", row.password_hash), false);
   });
 
   it("stores the session token only as its hash", () => {

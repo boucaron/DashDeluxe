@@ -12,6 +12,15 @@ import { ALL_ICON_NAMES } from "../icons.generated.js";
 
 const UPLOAD_LIMIT = 524288; // matches icon_assets.byte_size CHECK
 const MIME_EXTENSIONS = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp" };
+// The first bytes each accepted format must start with: a declared Content-Type is client input,
+// so the bytes decide whether the file is what it claims. A signature check only, not a parser.
+const SIGNATURE_CHECKS = {
+  "image/png": (bytes) => bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])),
+  "image/jpeg": (bytes) => bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])),
+  "image/webp": (bytes) => bytes.length >= 12
+    && bytes.subarray(0, 4).toString("latin1") === "RIFF"
+    && bytes.subarray(8, 12).toString("latin1") === "WEBP",
+};
 // Built once from the generated class list so the save-time check is a Set lookup.
 const BUNDLED_ICONS = new Set(ALL_ICON_NAMES);
 
@@ -163,7 +172,7 @@ async function setup({ db, req, res }) {
   db.exec("BEGIN IMMEDIATE");
   try {
     db.prepare("INSERT INTO admin_auth (id, password_hash, updated_at) VALUES (1, ?, ?)")
-      .run(hashPassword(password), Date.now());
+      .run(await hashPassword(password), Date.now());
     record(db, "auth.setup", "admin_auth", 1, null);
     const token = createSession(db);
     db.exec("COMMIT");
@@ -183,7 +192,7 @@ async function login({ db, req, res }) {
   if (!row) throw new HttpError(409, "setup required");
 
   const body = await readJson(req);
-  if (!verifyPassword(requireString(body, "password"), row.password_hash)) {
+  if (!(await verifyPassword(requireString(body, "password"), row.password_hash))) {
     throw new HttpError(401, "invalid password");
   }
 
@@ -392,7 +401,7 @@ async function createTile({ db, req, res }) {
   const body = await readJson(req);
   const tabId = requireId(body.tab_id, "tab_id");
   const label = requireString(body, "label");
-  const url = requireString(body, "url");
+  const url = checkTileUrl(requireString(body, "url"));
   const icons = resolveIcons(db, body, null);
   if (!icons.icon && !icons.icon_asset_id) throw new HttpError(400, "a tile needs an icon name or an uploaded image");
   const serverId = optionalServer(db, body.server_id);
@@ -425,7 +434,7 @@ async function updateTile({ db, req, res, params }) {
   if (!row) throw new HttpError(404, "tile not found");
 
   const label = body.label === undefined ? row.label : requireString(body, "label");
-  const url = body.url === undefined ? row.url : requireString(body, "url");
+  const url = body.url === undefined ? row.url : checkTileUrl(requireString(body, "url"));
   const serverId = body.server_id === undefined ? row.server_id : optionalServer(db, body.server_id);
   // Not sent keeps the current value; null switches the tile back to the default threshold.
   const degradedMs = body.degraded_ms === undefined ? row.degraded_ms : checkDegradedMs(body.degraded_ms);
@@ -597,6 +606,9 @@ async function uploadIcon({ db, req, res }) {
 
   const bytes = await readBody(req, UPLOAD_LIMIT);
   if (bytes.length === 0) throw new HttpError(400, "empty upload");
+  if (!SIGNATURE_CHECKS[mime](bytes)) {
+    throw new HttpError(415, `image content does not match the declared type: expected ${mime} bytes`);
+  }
 
   const filename = `icon-${crypto.randomUUID()}.${MIME_EXTENSIONS[mime]}`;
   const target = joinUploads(filename);
@@ -664,6 +676,14 @@ function requireId(value, field = "id") {
   const id = Number(value);
   if (!Number.isInteger(id) || id <= 0) throw new HttpError(400, `${field} must be a positive integer`);
   return id;
+}
+
+/** Accepts only absolute http(s) URLs: the dashboard passes the stored url straight to
+ *  window.open, so a javascript: or data: url would be owner-only self-XSS. A scheme prefix
+ *  check (case-insensitive), not URL parsing; nothing in the app uses relative tile urls. */
+function checkTileUrl(value) {
+  if (!/^https?:\/\//i.test(value)) throw new HttpError(400, "url must start with http:// or https://");
+  return value;
 }
 
 /** Rejects an icon name the bundled font has no glyph for, so a typo cannot be saved. */

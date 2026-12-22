@@ -9,11 +9,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // DASHDELUXE_DATA_DIR points the whole data folder (database and uploads) somewhere else; unset,
 // this checkout's own data/ is used, as before. Tests set it to a temp dir.
-export const dataDir = process.env.DASHDELUXE_DATA_DIR
+const dataDir = process.env.DASHDELUXE_DATA_DIR
   ? path.resolve(process.env.DASHDELUXE_DATA_DIR)
   : path.join(root, "data");
 export const uploadsDir = path.join(dataDir, "uploads");
-export const dbPath = path.join(dataDir, "dashdeluxe.db");
+const dbPath = path.join(dataDir, "dashdeluxe.db");
 const migrationsDir = path.join(root, "db", "migrations");
 
 /** Opens the database file, applies pragmas and pending migrations, and returns the connection. */

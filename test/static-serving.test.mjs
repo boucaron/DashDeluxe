@@ -1,6 +1,7 @@
 // Static serving through server/index.js, spawned from a copy of the repo layout in a temp dir:
 // the built app is served with an index.html fallback, non-GET methods are 405, percent-encoded
-// path traversal that resolves outside the build folder is 404, and a missing build answers 503.
+// path traversal that resolves outside the build folder is 404, a missing build answers 503, and
+// every served response carries the security headers.
 //
 // The copy exists so the tests do not depend on this checkout having run `npm run build` (web/dist
 // is gitignored): a synthetic web/dist makes the 200/405/traversal cases deterministic, and
@@ -13,7 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { after, before, describe, it } from "node:test";
-import { cleanupDataDir, openDb } from "./support/harness.mjs";
+import { cleanupDataDir, openDb, tempDataDir } from "./support/harness.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
@@ -128,7 +129,7 @@ describe("static serving", () => {
   });
 
   it("answers 405 to methods other than GET and HEAD", async () => {
-    for (const [method, pathname] of [["POST", "/"], ["PUT", "/panel"], ["DELETE", "/assets/x.js"], ["PATCH", "/"]]) {
+    for (const [method, pathname] of [["POST", "/"], ["PUT", "/panel"], ["DELETE", "/assets/x.js"], ["PATCH", "/"], ["POST", "/icons/whatever.png"], ["PUT", "/icons/whatever.png"], ["DELETE", "/icons/whatever.png"]]) {
       const response = await fetch(`${base}${pathname}`, { method });
       assert.equal(response.status, 405, `${method} ${pathname}`);
       assert.deepEqual(await response.json(), { error: "method not allowed" });
@@ -171,5 +172,34 @@ describe("static serving", () => {
     const state = await fetch(`${base}/api/state`);
     assert.equal(state.status, 200);
     assert.equal((await state.json()).needs_setup, true);
+  });
+
+  it("carries the security headers on API, static and icon responses", async () => {
+    const check = (response, what) => {
+      assert.equal(response.headers.get("x-content-type-options"), "nosniff", what);
+      assert.equal(response.headers.get("x-frame-options"), "DENY", what);
+    };
+
+    // The API, including its JSON errors.
+    const api = await fetch(`${base}/api/state`);
+    check(api, "API response");
+    const unknown = await fetch(`${base}/api/nope`);
+    check(unknown, "API error response");
+
+    // The built app, through the index.html fallback as well as a real file.
+    check(await fetch(`${base}/`), "index response");
+    check(await fetch(`${base}/some/client/route`), "SPA fallback response");
+
+    // An uploaded icon. The uploads dir exists: the harness opened the db, and the child shares
+    // the same DASHDELUXE_DATA_DIR.
+    const uploads = path.join(tempDataDir, "uploads");
+    fs.mkdirSync(uploads, { recursive: true });
+    const icon = path.join(uploads, "header-check.png");
+    fs.writeFileSync(icon, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    try {
+      check(await fetch(`${base}/icons/header-check.png`), "icon response");
+    } finally {
+      fs.rmSync(icon, { force: true });
+    }
   });
 });

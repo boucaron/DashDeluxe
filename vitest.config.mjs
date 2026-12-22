@@ -6,7 +6,7 @@
 // it aliases "quasar" to the client build (without the alias, Vitest resolves Quasar's SSR build,
 // which refuses to install) and auto-imports the q-* components each template resolves, matching
 // how src/main.js + vite.config.js give the app its components. It must come after the Vue plugin.
-// No stylesheets are imported in tests, so its sass transforms never run.
+// The app uses plain CSS, so no sass transforms are involved here or in the build.
 // The @vue/test-utils alias below is exact-match (^...$) so subpath imports keep resolving through
 // the package exports; it exists because the jsdom environment resolves the "browser" condition,
 // whose build does not export cleanup() — the esm-bundler build is the one meant for bundler-based

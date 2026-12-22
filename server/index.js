@@ -6,13 +6,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleApi } from "./api.js";
 import { open, uploadsDir } from "./db.js";
-import { HttpError, sendJson } from "./http.js";
+import { HttpError, SECURITY_HEADERS, sendJson } from "./http.js";
 import { startProbes } from "./probe.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const webDir = path.join(root, "web", "dist");
 
-const PORT = Number(process.env.PORT ?? 4173);
+const PORT = parsePort(process.env.PORT ?? "4173");
 const HOST = process.env.HOST ?? "0.0.0.0";
 
 const ICON_TYPES = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp" };
@@ -33,7 +33,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
     if (await handleApi(req, res, db, probes)) return;
     if (url.pathname.startsWith("/icons/")) {
-      serveIcon(res, url.pathname);
+      serveIcon(res, url.pathname, req.method);
       return;
     }
     serveWeb(res, url.pathname, req.method);
@@ -53,8 +53,21 @@ server.listen(PORT, HOST, () => {
   }
 });
 
+/** Validates PORT before anything else starts: it must be plain digits in 0-65535 (0 asks the OS
+ * for an ephemeral port). Anything else — empty, non-numeric, a float, out of range — exits with a
+ * message on stderr, instead of an opaque crash deeper in server.listen(). */
+function parsePort(raw) {
+  const port = Number(raw);
+  if (!/^\d+$/.test(raw) || port > 65535) {
+    console.error(`PORT must be an integer between 0 and 65535, got "${raw}"`);
+    process.exit(1);
+  }
+  return port;
+}
+
 /** Serves an uploaded icon. Only png and jpeg/webp extensions are mapped, so nothing else is served. */
-function serveIcon(res, pathname) {
+function serveIcon(res, pathname, method) {
+  if (method !== "GET" && method !== "HEAD") throw new HttpError(405, "method not allowed");
   const filename = path.basename(pathname);
   const type = ICON_TYPES[path.extname(filename).toLowerCase()];
   if (!type) throw new HttpError(404, "icon not found");
@@ -105,7 +118,7 @@ function sendFile(res, status, contentType, file) {
   const writeHeader = () => {
     if (headersWritten) return;
     headersWritten = true;
-    res.writeHead(status, { "content-type": contentType, "cache-control": "no-store" });
+    res.writeHead(status, { "content-type": contentType, "cache-control": "no-store", ...SECURITY_HEADERS });
   };
   // A file that opens but is empty never emits data; pipe ends the response either way, and the
   // header must still carry the content type.
