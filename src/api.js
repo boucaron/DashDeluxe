@@ -20,7 +20,7 @@ async function request(method, path, body) {
     // notification.
     throw new Error("server unreachable or returned an invalid response");
   }
-  if (!response.ok) throw new Error(payload.error ?? `request failed (${response.status})`);
+  if (!response.ok) throw new Error(payload?.error ?? `request failed (${response.status})`);
   return payload;
 }
 

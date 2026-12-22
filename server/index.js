@@ -167,7 +167,11 @@ function sendFile(res, status, contentType, file, cacheControl = "no-store") {
 // A probe may be mid-write when shutdown starts: wait for it before closing the database.
 // server.close's callback only fires once every connection has ended, and a keep-alive
 // client may hold one open indefinitely: the force-exit timer guarantees shutdown completes
-// (and the database closes) even while a connection lingers.
+// (and the database closes) even while a connection lingers. The timer is armed BEFORE the
+// probes.stop() wait: a pass in flight can run up to timeout_ms and sleep up to gap_ms
+// between tiles (both owner-configurable), and stop() waits for that pass, so the wait can
+// outlast the timer by far. Arming first keeps the 2s bound covering the whole shutdown,
+// including a stalled probe wait.
 let shuttingDown = false;
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
@@ -176,11 +180,11 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
     if (shuttingDown) return;
     shuttingDown = true;
     void (async () => {
-      await probes.stop();
       const force = setTimeout(() => {
         db.close();
         process.exit(0);
       }, 2_000);
+      await probes.stop();
       server.close(() => {
         clearTimeout(force);
         db.close();

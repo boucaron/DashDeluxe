@@ -643,20 +643,26 @@ function deleteIcon({ db, res, url, params }) {
   const row = db.prepare("SELECT filename FROM icon_assets WHERE id = ?").get(id);
   if (!row) throw new HttpError(404, "icon not found");
 
-  const users = db.prepare("SELECT id FROM tiles WHERE icon_asset_id = ? ORDER BY id").all(id);
-  const fallback = users.length > 0 ? url.searchParams.get("fallback_icon")?.trim() || null : null;
-  if (users.length > 0 && !fallback) {
-    throw new HttpError(409, `${users.length} tile(s) use this image; pass ?fallback_icon=<mdi-name>`);
-  }
-  // The fallback lands in tiles.icon, so it must pass the same check as saving a tile.
-  if (fallback !== null) checkIconName(fallback);
-
   db.exec("BEGIN IMMEDIATE");
+  let reassigned;
   try {
+    // The usage read is inside the transaction: a tile created between a pre-read and the
+    // delete would slip past the 409 check, and its ON DELETE SET NULL would then trip the
+    // tiles icon CHECK and fail the DELETE. BEGIN IMMEDIATE holds the write lock, so no tile
+    // can appear between the read and the delete.
+    const users = db.prepare("SELECT id FROM tiles WHERE icon_asset_id = ? ORDER BY id").all(id);
+    const fallback = users.length > 0 ? url.searchParams.get("fallback_icon")?.trim() || null : null;
+    if (users.length > 0 && !fallback) {
+      throw new HttpError(409, `${users.length} tile(s) use this image; pass ?fallback_icon=<mdi-name>`);
+    }
+    // The fallback lands in tiles.icon, so it must pass the same check as saving a tile.
+    if (fallback !== null) checkIconName(fallback);
+
     if (users.length > 0) {
       db.prepare("UPDATE tiles SET icon = ?, icon_asset_id = NULL, updated_at = ? WHERE icon_asset_id = ?")
         .run(fallback, Date.now(), id);
     }
+    reassigned = users.length;
     const changed = db.prepare("DELETE FROM icon_assets WHERE id = ?").run(id);
     if (changed.changes === 0) throw new HttpError(404, "icon not found");
     record(db, "icon.delete", "icon_assets", id, row.filename);
@@ -673,7 +679,7 @@ function deleteIcon({ db, res, url, params }) {
   } catch (error) {
     console.error(`icon file orphaned after delete: ${filePath}`, error);
   }
-  sendJson(res, 200, { ok: true, reassigned_tiles: users.length });
+  sendJson(res, 200, { ok: true, reassigned_tiles: reassigned });
 }
 
 // --- helpers ---

@@ -10,10 +10,22 @@ export class HttpError extends Error {
 
 /** Headers on every response the server sends: browsers must not sniff content types, and the
  *  app (dashboard and admin panel) must never be framed. The frontend embeds itself nowhere, so
- *  a blanket DENY costs nothing; SameSite=Lax on the session cookie already covers the CSRF side. */
+ *  a blanket DENY costs nothing; SameSite=Lax on the session cookie already covers the CSRF side.
+ *  Referrer-Policy is no-referrer because tiles open arbitrary external URLs via window.open and
+ *  the dashboard origin must not leak to them as a referrer. The CSP is strict same-origin: the
+ *  built app (web/dist) carries no inline scripts or styles, the bundle uses no eval, dynamic
+ *  imports or runtime style injection, every asset (script, stylesheet, font, icons) is served by
+ *  this server, and API calls are same-origin fetches; external tile URLs are window.open
+ *  navigations, which CSP does not restrict. Verified against the built artifacts, not just the
+ *  sources; if the frontend ever gains inline styles or a runtime-injected stylesheet, this policy
+ *  must be revisited (there is no browser test to catch a CSP that breaks the UI). */
 export const SECURITY_HEADERS = {
   "x-content-type-options": "nosniff",
   "x-frame-options": "DENY",
+  "referrer-policy": "no-referrer",
+  "content-security-policy":
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; " +
+    "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 
 /** Writes a JSON response with no caching. */
@@ -108,5 +120,8 @@ export function isLoopbackAddress(address) {
   const bare = address.startsWith("::ffff:") ? address.slice("::ffff:".length) : address;
   if (bare === "::1") return true;
   const parts = bare.split(".");
-  return parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part));
+  if (parts.length !== 4) return false;
+  // Exactly four octets, the first 127 (the 127.0.0.0/8 range), and each octet in 0-255: a bare
+  // "127" or an out-of-range octet like "127.999.0.1" is malformed, not loopback.
+  return parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
 }

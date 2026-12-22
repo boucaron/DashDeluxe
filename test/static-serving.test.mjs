@@ -217,6 +217,14 @@ describe("static serving", () => {
     const check = (response, what) => {
       assert.equal(response.headers.get("x-content-type-options"), "nosniff", what);
       assert.equal(response.headers.get("x-frame-options"), "DENY", what);
+      assert.equal(response.headers.get("referrer-policy"), "no-referrer", what);
+      // Exact value, so a policy edit that drops a directive fails here rather than passing silently.
+      assert.equal(
+        response.headers.get("content-security-policy"),
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; " +
+          "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        what,
+      );
     };
 
     // The API, including its JSON errors.

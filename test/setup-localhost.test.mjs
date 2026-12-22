@@ -79,6 +79,13 @@ describe("setup is localhost-only", () => {
     assert.equal(isLoopbackAddress("fe80::1"), false);
     assert.equal(isLoopbackAddress("localhost"), false);
     assert.equal(isLoopbackAddress("127.abc.0.1"), false);
+    // Malformed IPv4 is not loopback, even when the first octet says 127: the address needs four
+    // octets, each 0-255.
+    assert.equal(isLoopbackAddress("127"), false);
+    assert.equal(isLoopbackAddress("127.999.0.1"), false);
+    assert.equal(isLoopbackAddress("127.0.0"), false);
+    assert.equal(isLoopbackAddress("127.0.0.1.1"), false);
+    assert.equal(isLoopbackAddress("0.0.0.0"), false);
     assert.equal(isLoopbackAddress(undefined), false);
   });
 

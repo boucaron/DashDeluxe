@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises } from "@vue/test-utils";
+import { QInput } from "quasar";
 import TileForm from "../src/admin/TileForm.vue";
 import { ICON_NAMES } from "../src/icons.js";
 import { ALL_ICON_NAMES } from "../icons.generated.js";
@@ -65,6 +66,27 @@ describe("TileForm", () => {
     await flushPromises();
 
     expect(calls[0].body.degraded_ms).toBe(null);
+  });
+
+  it("refuses a non-numeric threshold instead of letting it serialize to a silent null", async () => {
+    const { calls } = mockFetch(NEW_TILE_ROUTES());
+    const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });
+
+    // jsdom sanitizes input[type=number] the way browsers do, so "abc" cannot be typed through the
+    // DOM; the junk reaches the form through the v-model event the input fires for any value.
+    const threshold = wrapper.findAllComponents(QInput).find((input) => input.props("type") === "number");
+    expect(threshold).toBeDefined();
+    threshold.vm.$emit("update:modelValue", "abc");
+    await flushPromises();
+
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    // Nothing is sent and nothing is saved: the junk must not travel as degraded_ms: null,
+    // which reads as "inherit the default" though the owner typed a threshold.
+    expect(calls).toHaveLength(0);
+    expect(wrapper.emitted("saved")).toBeUndefined();
+    expect(document.body.textContent).toContain("degraded_ms must be null, or a positive integer of milliseconds");
   });
 
   it("offers an explicit 'No server' option that submits null", async () => {

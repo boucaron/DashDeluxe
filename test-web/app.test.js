@@ -134,4 +134,14 @@ describe("App", () => {
     expect(document.body.textContent).toContain("server unreachable or returned an invalid response");
     expect(document.body.textContent).not.toContain("Unexpected token");
   });
+
+  it("falls back to the status message when the error body is not an object", async () => {
+    // A server or proxy answering a bare `null` body: reading `payload.error` on it must not throw a
+    // TypeError, so the status-based fallback is the message instead.
+    mockFetch({ "GET /api/state": () => ({ status: 502, text: "null" }) });
+    mountWithQuasar(App);
+    await flushPromises();
+
+    expect(document.body.textContent).toContain("request failed (502)");
+  });
 });

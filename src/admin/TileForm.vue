@@ -47,14 +47,23 @@ watch(() => props.servers, (servers) => {
 
 /** Sends either an icon name or an uploaded image id; the API replaces the other one. */
 async function save() {
+  // Blank means inherit the default; the API rejects anything else it cannot use. Non-numeric junk
+  // parses to NaN, which JSON.stringify sends as null — a silent "inherit the default" the owner did
+  // not choose — so the API's own rule is enforced here, before the payload exists.
+  const typed = String(degradedMs.value ?? "").trim();
+  const threshold = typed === "" ? null : Number(typed);
+  if (threshold !== null && !Number.isFinite(threshold)) {
+    notify.notify({ type: "negative", message: "degraded_ms must be null, or a positive integer of milliseconds" });
+    return;
+  }
+
   busy.value = true;
   const payload = {
     label: label.value.trim(),
     url: url.value.trim(),
     tab_id: tabId.value,
     server_id: serverId.value,
-    // Blank means inherit the default; the API rejects anything else it cannot use.
-    degraded_ms: degradedMs.value === null || String(degradedMs.value).trim() === "" ? null : Number(degradedMs.value),
+    degraded_ms: threshold,
   };
   if (assetId.value !== null) {
     payload.icon_asset_id = assetId.value;

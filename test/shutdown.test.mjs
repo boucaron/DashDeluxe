@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { cleanupDataDir } from "./support/harness.mjs";
+import { cleanupDataDir, openDb } from "./support/harness.mjs";
 
 const repoRoot = path.resolve(import.meta.dirname, "..");
 
@@ -42,6 +42,18 @@ function startServer() {
       output += chunk;
     });
   });
+}
+
+/** Polls until the tile has a tile_status row (the pass's check is done, the gap sleep has
+ *  started), so no test depends on how long the child's first pass takes. */
+async function waitForStatusRow(db, tileId, deadlineMs = 10_000) {
+  const deadline = Date.now() + deadlineMs;
+  while (Date.now() < deadline) {
+    const row = db.prepare("SELECT state FROM tile_status WHERE tile_id = ?").get(tileId);
+    if (row) return row;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.fail(`tile ${tileId} got no status row within ${deadlineMs} ms`);
 }
 
 describe("shutdown", () => {
@@ -93,5 +105,48 @@ describe("shutdown", () => {
     assert.equal(code, 0, `server exited with code ${code}; output:\n${output()}`);
     assert.ok(!output().includes("database is not open"), `double db.close() crashed:\n${output()}`);
     assert.ok(!/\n\s+at /.test(output()), `stack trace in output:\n${output()}`);
+  });
+
+  it("exits within the force timer while a probe pass is stalled between tiles", async () => {
+    // A 1-hour gap keeps a started pass in flight long after its first check, so
+    // probes.stop() waits ~1h and only the force-exit timer — armed before that wait in
+    // server/index.js — can end shutdown. The seeded tiles point at external hosts and are
+    // removed so the child's single pass is deterministic (same trick as
+    // probe-resilience.test.mjs); this test runs last, so nothing after it depends on them.
+    const db = openDb();
+    db.exec("DELETE FROM tiles");
+    db.prepare(
+      `INSERT INTO settings (key, value, updated_at) VALUES ('probe_gap_ms', '3600000', ?)
+       ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    ).run(Date.now());
+    const tabId = db.prepare("SELECT id FROM tabs ORDER BY id LIMIT 1").get().id;
+    // Port 1 on loopback refuses at once: the check completes without touching the network,
+    // so the pass reaches its gap sleep within milliseconds of the child starting.
+    const tileId = Number(db.prepare(
+      "INSERT INTO tiles (tab_id, label, icon, url, degraded_ms, rank, created_at, updated_at) VALUES (?, 'shutdown-probe', 'mdi-server', 'http://127.0.0.1:1/', NULL, 0, 1, 1)",
+    ).run(tabId).lastInsertRowid);
+
+    const { child, exited } = await startServer();
+    try {
+      // The status row proves the check finished and the pass is now sleeping the gap:
+      // it is in flight when the signal lands.
+      await waitForStatusRow(db, tileId);
+      const started = Date.now();
+      child.kill("SIGINT");
+      const code = await exited;
+      const elapsed = Date.now() - started;
+      // Without the timer armed before probes.stop(), stop() waits out the 1h gap and the
+      // process never exits. With it, the force timer ends shutdown at ~2s: the lower
+      // bound shows the timer (not a prompt stop()) ended it, the upper bound that it was
+      // prompt enough.
+      assert.equal(code, 0, `server exited with code ${code}`);
+      assert.ok(elapsed >= 1_900, `shutdown took ${elapsed} ms; the force timer should have ended it`);
+      assert.ok(elapsed < 6_000, `shutdown took ${elapsed} ms; the force-exit timer should have ended it within seconds`);
+    } finally {
+      // A failed assertion above can leave the child running: kill it so the suite does not hang.
+      child.kill("SIGKILL");
+      db.prepare("DELETE FROM tiles WHERE id = ?").run(tileId);
+      db.close();
+    }
   });
 });
