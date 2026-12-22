@@ -1,10 +1,12 @@
 // TileForm.vue: what the save submits — the explicit "No server" option sends null, a blank
 // threshold inherits the default (null), a numeric threshold sends its number — plus the success
-// and API-error behaviour of the Save button. fetch is mocked; no live server.
+// and API-error behaviour of the Save button, and that the icon select gets the picker's options and
+// its filter callback. fetch is mocked; no live server.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import TileForm from "../src/admin/TileForm.vue";
+import { ALL_ICON_NAMES } from "../icons.generated.js";
 import { buttonByText, cleanupMounts, mockFetch, mountWithQuasar, openSelect, resetEnvironment, STATE } from "./support.js";
 
 const NEW_TILE_ROUTES = () => ({ "POST /api/tiles": { status: 201, payload: { id: 99 } } });
@@ -103,6 +105,43 @@ describe("TileForm", () => {
 
     expect(document.body.textContent).toContain("icon outside the bundled set");
     expect(wrapper.emitted("saved")).toBeUndefined();
+  });
+
+  it("renders bundled icon choices in the icon select", async () => {
+    mockFetch(NEW_TILE_ROUTES());
+    const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });
+
+    // The select binds the picker's option list; a binding that misses it leaves nothing to choose.
+    const options = await openSelect(wrapper, "Icon");
+    expect(options.length).toBeGreaterThan(0);
+
+    // Quasar filters with an empty input as the menu opens, so the rendered slice comes from the
+    // generated list; every name in it is one server/api.js accepts as a tile icon.
+    const bundled = new Set(ALL_ICON_NAMES);
+    expect(options.map((option) => option.textContent.trim()).filter((name) => !bundled.has(name))).toEqual([]);
+  });
+
+  it("narrows the icon list as the owner types and submits the glyph picked", async () => {
+    const { calls } = mockFetch(NEW_TILE_ROUTES());
+    const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });
+
+    // Typing is handed to the picker's filter callback; without that binding the search box does nothing.
+    const iconField = wrapper.findAll(".q-field").find((field) => field.text().includes("Icon"));
+    expect(iconField).toBeDefined();
+    await iconField.find("input").setValue("zigbee");
+    await flushPromises();
+
+    // mdi-zigbee is not in the curated shortlist, so only the filter reaches it.
+    const narrowed = await openSelect(wrapper, "Icon");
+    expect(narrowed.map((option) => option.textContent.trim())).toEqual(["mdi-zigbee"]);
+
+    narrowed[0].click(); // raw DOM element: dispatches the click Quasar's option listens for
+    await flushPromises();
+
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    expect(calls[0].body.icon).toBe("mdi-zigbee");
   });
 
   it("uploads a picked image and saves the tile against its id", async () => {

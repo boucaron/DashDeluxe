@@ -6,7 +6,9 @@ import { ref } from "vue";
 import { ICON_NAMES } from "../icons.js";
 import { ALL_ICON_NAMES } from "../../icons.generated.js";
 
-/** Returns the picker's option list (a ref) and its q-select filter callback. */
+/** Returns exactly two bindings, named `options` and `filter`: a ref holding the names the select
+ *  shows, and the q-select `@filter` callback that narrows it. Consumers alias them to their own
+ *  names; nothing else is returned, so a consumer binding any other name gets undefined. */
 export function createIconPicker() {
   const options = ref([...ICON_NAMES]);
 

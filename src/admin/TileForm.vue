@@ -25,8 +25,9 @@ const assetId = ref(props.tile?.icon_asset_id ?? null);
 const uploadFile = ref(null); // bound to the file input; cleared after every pick
 const busy = ref(false);
 
-// Picker shared with the admin panel's icon-delete fallback.
-const { iconOptions, filterIcons } = createIconPicker();
+// The picker the admin panel also uses for its icon-delete fallback. It hands back `options` and
+// `filter`; aliased here so the template keeps the names it reads.
+const { options: iconOptions, filter: filterIcons } = createIconPicker();
 
 const tabOptions = computed(() => props.tabs.map((tab) => ({ label: tab.label, value: tab.id })));
 // The explicit none option submits null like the clear button did before, but states the choice.
