@@ -86,7 +86,9 @@ export function resetEnvironment() {
 
 /** Mocks global fetch from a route table keyed "METHOD /path" (the query string is not part of the
  *  key, so one route serves every variant of it). Routes map to a status/payload or a function
- *  returning one; an unmatched request throws so a missing mock fails the test loudly.
+ *  returning one; an optional `text` string replaces the JSON-stringified payload, so a route can
+ *  answer with a raw non-JSON body (a proxy's HTML error page). An unmatched request throws so a
+ *  missing mock fails the test loudly.
  *  Returns { calls, fetchImpl }; calls records { method, path, search, body }. A JSON body is parsed;
  *  anything else (an uploaded icon is a File) is recorded as it was sent. */
 export function mockFetch(routes) {
@@ -98,8 +100,8 @@ export function mockFetch(routes) {
     if (!(key in routes)) throw new Error(`unmocked fetch: ${key}`);
     calls.push({ method, path: target.pathname, search: target.search || undefined, body: typeof init.body === "string" ? JSON.parse(init.body) : init.body });
     const resolved = typeof routes[key] === "function" ? routes[key]() : routes[key];
-    const { status = 200, payload = {} } = resolved;
-    return { ok: status >= 200 && status < 300, status, text: async () => JSON.stringify(payload) };
+    const { status = 200, payload = {}, text } = resolved;
+    return { ok: status >= 200 && status < 300, status, text: async () => text ?? JSON.stringify(payload) };
   });
   vi.stubGlobal("fetch", fetchImpl);
   return { calls, fetchImpl };

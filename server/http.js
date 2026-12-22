@@ -100,10 +100,13 @@ export function clearSessionCookie(res) {
   res.appendHeader("set-cookie", "dd_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
 }
 
-/** Whether a socket address is loopback: 127.0.0.1, ::1, or an IPv4-mapped loopback such as
- *  ::ffff:127.0.0.1. Used to keep first-run setup on the machine itself. */
+/** Whether a socket address is loopback: any 127.0.0.0/8 address (on some Linux boxes "localhost"
+ *  is 127.0.1.1), ::1, or an IPv4-mapped loopback such as ::ffff:127.0.0.1. Used to keep first-run
+ *  setup on the machine itself. */
 export function isLoopbackAddress(address) {
   if (typeof address !== "string") return false;
   const bare = address.startsWith("::ffff:") ? address.slice("::ffff:".length) : address;
-  return bare === "127.0.0.1" || bare === "::1";
+  if (bare === "::1") return true;
+  const parts = bare.split(".");
+  return parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part));
 }

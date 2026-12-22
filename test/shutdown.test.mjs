@@ -15,7 +15,8 @@ const repoRoot = path.resolve(import.meta.dirname, "..");
 after(() => cleanupDataDir());
 
 /** Spawns server/index.js with PORT=0 and resolves once it has printed the port the OS chose.
- *  The caller owns the child: signal it, then read its exit through the returned promise. */
+ *  The caller owns the child: signal it, then read its exit through the returned promise.
+ *  output() returns everything the child has written to stdout and stderr so far. */
 function startServer() {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ["server/index.js"], {
@@ -34,7 +35,7 @@ function startServer() {
       if (!match) return;
       clearTimeout(giveUp);
       const exited = new Promise((resolveExit) => child.once("exit", (code) => resolveExit(code)));
-      resolve({ child, port: Number(match[1]), exited });
+      resolve({ child, port: Number(match[1]), exited, output: () => output });
     });
     child.stderr.setEncoding("utf8");
     child.stderr.on("data", (chunk) => {
@@ -73,5 +74,24 @@ describe("shutdown", () => {
     // Without the timer this test would hang until the 15s give-up killed the child.
     assert.equal(code, 0, `server exited with code ${code}`);
     assert.ok(elapsed < 6_000, `shutdown took ${elapsed} ms; the force-exit timer should have ended it`);
+  });
+
+  it("ignores a second signal arriving while shutdown is in progress", async () => {
+    const { child, port, exited, output } = await startServer();
+    // The keep-alive socket holds server.close()'s callback open, so shutdown is still
+    // running when the second signal lands: without a re-entry guard it would call
+    // db.close() a second time and crash with "database is not open".
+    const socket = net.connect(port, "127.0.0.1");
+    await new Promise((resolve, reject) => {
+      socket.once("connect", resolve);
+      socket.once("error", reject);
+    });
+    child.kill("SIGINT");
+    child.kill("SIGTERM");
+    const code = await exited;
+    socket.destroy();
+    assert.equal(code, 0, `server exited with code ${code}; output:\n${output()}`);
+    assert.ok(!output().includes("database is not open"), `double db.close() crashed:\n${output()}`);
+    assert.ok(!/\n\s+at /.test(output()), `stack trace in output:\n${output()}`);
   });
 });

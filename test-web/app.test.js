@@ -124,4 +124,14 @@ describe("App", () => {
 
     expect(document.body.textContent).toContain("boom");
   });
+
+  it("replaces a non-JSON error body with a friendly notification message", async () => {
+    // A proxy's HTML error page would otherwise surface its raw JSON.parse SyntaxError.
+    mockFetch({ "GET /api/state": () => ({ status: 502, text: "<html>Bad Gateway</html>" }) });
+    mountWithQuasar(App);
+    await flushPromises();
+
+    expect(document.body.textContent).toContain("server unreachable or returned an invalid response");
+    expect(document.body.textContent).not.toContain("Unexpected token");
+  });
 });

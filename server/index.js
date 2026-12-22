@@ -5,12 +5,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { handleApi } from "./api.js";
+import { purgeExpiredSessions } from "./auth.js";
 import { open, uploadsDir } from "./db.js";
 import { HttpError, SECURITY_HEADERS, sendJson } from "./http.js";
 import { startProbes } from "./probe.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const webDir = path.join(root, "web", "dist");
+const assetsDir = path.join(webDir, "assets");
 
 const PORT = parsePort(process.env.PORT ?? "4173");
 const HOST = process.env.HOST ?? "0.0.0.0";
@@ -25,7 +27,18 @@ const WEB_TYPES = {
   ".woff2": "font/woff2",
 };
 
+// Vite emits content-hashed filenames under assets/ as name-<hash>.<ext> (e.g. index-Zb4EWjw0.js):
+// the same content always gets the same name, so those files can be cached forever. The hash is
+// base64url and may itself contain "-" or "_" (e.g. materialdesignicons-webfont-Dp5v-WZN.woff2),
+// so the name and the hash cannot be split reliably; the rule is deliberately blunt instead: the
+// stem must have a dash followed by at least 8 hash characters. Everything else — index.html and
+// any file without that shape — keeps no-store.
+const HASHED_ASSET_STEM = /^.+-[A-Za-z0-9_-]{8,}$/;
+
 const db = open();
+// Expired rows accumulate between logins (the only other purges run on login or on a session
+// lookup); one pass here removes whatever a previous run left behind.
+purgeExpiredSessions(db);
 const probes = startProbes(db);
 
 const server = http.createServer(async (req, res) => {
@@ -97,9 +110,20 @@ function serveWeb(res, pathname, method) {
   // A request may contain ../ segments; anything resolving outside web/dist is rejected.
   if (candidate !== webDir && !candidate.startsWith(webDir + path.sep)) throw new HttpError(404, "not found");
 
-  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-    sendFile(res, 200, WEB_TYPES[path.extname(candidate).toLowerCase()] ?? "application/octet-stream", candidate);
-    return;
+  if (fs.existsSync(candidate)) {
+    let isFile;
+    try {
+      isFile = fs.statSync(candidate).isFile();
+    } catch (error) {
+      // A delete can race the existsSync check: a file that vanishes here answers 404, the
+      // same way sendFile answers an open that fails. Other stat errors keep their original error.
+      if (error.code === "ENOENT") throw new HttpError(404, "not found");
+      throw error;
+    }
+    if (isFile) {
+      sendFile(res, 200, WEB_TYPES[path.extname(candidate).toLowerCase()] ?? "application/octet-stream", candidate, cacheControlFor(candidate));
+      return;
+    }
   }
 
   const index = path.join(webDir, "index.html");
@@ -107,7 +131,14 @@ function serveWeb(res, pathname, method) {
   sendFile(res, 200, WEB_TYPES[".html"], index);
 }
 
-function sendFile(res, status, contentType, file) {
+/** Cache-control for a built file: immutable for content-hashed assets under assets/, no-store otherwise. */
+function cacheControlFor(file) {
+  if (!file.startsWith(assetsDir + path.sep)) return "no-store";
+  const stem = path.basename(file, path.extname(file));
+  return HASHED_ASSET_STEM.test(stem) ? "public, max-age=31536000, immutable" : "no-store";
+}
+
+function sendFile(res, status, contentType, file, cacheControl = "no-store") {
   const stream = fs.createReadStream(file);
   // The file can disappear between the existsSync check above and the open (a delete racing a
   // fetch), and open failures surface asynchronously: an error listener alone is not enough, since
@@ -118,7 +149,7 @@ function sendFile(res, status, contentType, file) {
   const writeHeader = () => {
     if (headersWritten) return;
     headersWritten = true;
-    res.writeHead(status, { "content-type": contentType, "cache-control": "no-store", ...SECURITY_HEADERS });
+    res.writeHead(status, { "content-type": contentType, "cache-control": cacheControl, ...SECURITY_HEADERS });
   };
   // A file that opens but is empty never emits data; pipe ends the response either way, and the
   // header must still carry the content type.
@@ -137,8 +168,13 @@ function sendFile(res, status, contentType, file) {
 // server.close's callback only fires once every connection has ended, and a keep-alive
 // client may hold one open indefinitely: the force-exit timer guarantees shutdown completes
 // (and the database closes) even while a connection lingers.
+let shuttingDown = false;
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
+    // A second signal while shutdown is in progress must be ignored: a second pass would call
+    // server.close() and db.close() again, and the double db.close() throws.
+    if (shuttingDown) return;
+    shuttingDown = true;
     void (async () => {
       await probes.stop();
       const force = setTimeout(() => {

@@ -1,4 +1,5 @@
-// Thin client over the JSON API: every call returns parsed JSON or throws with the server's message.
+// Thin client over the JSON API: every call returns parsed JSON or throws with the server's message,
+// or with a friendly one when the body is not JSON at all (server down, proxy error page).
 
 async function request(method, path, body) {
   const init = { method, credentials: "same-origin", headers: {} };
@@ -11,7 +12,14 @@ async function request(method, path, body) {
 
   const response = await fetch(path, init);
   const text = await response.text();
-  const payload = text ? JSON.parse(text) : {};
+  let payload;
+  try {
+    payload = text ? JSON.parse(text) : {};
+  } catch {
+    // A non-JSON body would otherwise surface its raw SyntaxError ("Unexpected token <...") in a
+    // notification.
+    throw new Error("server unreachable or returned an invalid response");
+  }
   if (!response.ok) throw new Error(payload.error ?? `request failed (${response.status})`);
   return payload;
 }

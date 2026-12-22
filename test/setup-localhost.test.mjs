@@ -65,11 +65,20 @@ async function startApiServerWithAddress(db, remoteAddress) {
 describe("setup is localhost-only", () => {
   it("classifies addresses as loopback or not (unit)", () => {
     assert.equal(isLoopbackAddress("127.0.0.1"), true);
+    // "localhost" is 127.0.1.1 on some Linux boxes: the whole 127.0.0.0/8 range is loopback.
+    assert.equal(isLoopbackAddress("127.0.1.1"), true);
+    assert.equal(isLoopbackAddress("127.255.255.254"), true);
     assert.equal(isLoopbackAddress("::1"), true);
     assert.equal(isLoopbackAddress("::ffff:127.0.0.1"), true);
+    assert.equal(isLoopbackAddress("::ffff:127.0.1.1"), true);
+    assert.equal(isLoopbackAddress("10.0.0.1"), false);
+    assert.equal(isLoopbackAddress("192.168.1.1"), false);
+    assert.equal(isLoopbackAddress("128.0.0.1"), false);
     assert.equal(isLoopbackAddress("192.0.2.10"), false);
     assert.equal(isLoopbackAddress("203.0.113.7"), false);
     assert.equal(isLoopbackAddress("fe80::1"), false);
+    assert.equal(isLoopbackAddress("localhost"), false);
+    assert.equal(isLoopbackAddress("127.abc.0.1"), false);
     assert.equal(isLoopbackAddress(undefined), false);
   });
 

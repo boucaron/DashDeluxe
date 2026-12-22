@@ -1,11 +1,12 @@
 // Icon upload and delete: the mime gate (415), the magic-byte gate against the declared type
-// (415), the 512 KiB size cap (413), the empty-upload refusal, and the fallback_icon
-// reassignment flow (409 without a fallback, 200 with one).
+// (415), the 512 KiB size cap (413), the empty-upload refusal, the fallback_icon
+// reassignment flow (409 without a fallback, 200 with one), and an orphaned file still
+// answering 200 when the delete cannot remove it.
 
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { after, before, describe, it } from "node:test";
+import { after, before, describe, it, mock } from "node:test";
 import { cleanupDataDir, createOwner, openDb, request, startApiServer, tempDataDir } from "./support/harness.mjs";
 
 const PASSWORD = "icon-test-password";
@@ -271,5 +272,31 @@ describe("icon delete", () => {
     const missing = await request(api.base, "DELETE", "/api/icons/999999", { cookie });
     assert.equal(missing.status, 404);
     assert.match(missing.json.error, /icon not found/);
+  });
+
+  it("answers 200 and logs the orphaned path when the file cannot be removed", async () => {
+    const uploaded = await upload("image/png", imageBytes("png", 16));
+    assert.equal(uploaded.status, 201);
+    const filePath = path.join(tempDataDir, "uploads", uploaded.json.filename);
+
+    // The API server runs in this process, so mocking fs.rmSync covers the delete handler.
+    mock.method(fs, "rmSync", () => { throw Object.assign(new Error("permission denied"), { code: "EPERM" }); });
+    const logged = mock.method(console, "error", () => {});
+    let response;
+    try {
+      response = await request(api.base, "DELETE", `/api/icons/${uploaded.json.id}`, { cookie });
+    } finally {
+      mock.reset();
+    }
+
+    // The row delete is committed before the file removal, so the client still gets 200.
+    assert.equal(response.status, 200, JSON.stringify(response.json));
+    assert.equal(response.json.reassigned_tiles, 0);
+    assert.equal(db.prepare("SELECT count(*) AS c FROM icon_assets WHERE id = ?").get(uploaded.json.id).c, 0);
+    // The file stays behind and the path is logged, instead of a 500.
+    assert.ok(fs.existsSync(filePath), "the orphaned file should still be on disk");
+    const messages = logged.mock.calls.map((call) => call.arguments.join(" "));
+    assert.ok(messages.some((message) => message.includes(filePath)),
+      `no log mentioning the orphaned path: ${JSON.stringify(messages)}`);
   });
 });

@@ -666,7 +666,13 @@ function deleteIcon({ db, res, url, params }) {
     throw error;
   }
 
-  fs.rmSync(joinUploads(row.filename), { force: true });
+  // The delete is committed: a file that cannot be removed is orphaned, not a failed delete.
+  const filePath = joinUploads(row.filename);
+  try {
+    fs.rmSync(filePath, { force: true });
+  } catch (error) {
+    console.error(`icon file orphaned after delete: ${filePath}`, error);
+  }
   sendJson(res, 200, { ok: true, reassigned_tiles: users.length });
 }
 

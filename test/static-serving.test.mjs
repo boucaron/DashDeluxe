@@ -1,5 +1,6 @@
 // Static serving through server/index.js, spawned from a copy of the repo layout in a temp dir:
-// the built app is served with an index.html fallback, non-GET methods are 405, percent-encoded
+// the built app is served with an index.html fallback, content-hashed assets under /assets/ are
+// served immutable while everything else stays no-store, non-GET methods are 405, percent-encoded
 // path traversal that resolves outside the build folder is 404, a missing build answers 503, and
 // every served response carries the security headers.
 //
@@ -41,6 +42,14 @@ before(async () => {
     path.join(copyRoot, "web", "dist", "index.html"),
     "<!doctype html><html><body>copied build</body></html>",
   );
+  // Shapes the cache rule cares about: two hashed assets (the second has a dash inside its hash,
+  // as Vite's base64url hashes can), an unhashed file under assets/, and a hashed-looking name
+  // outside assets/.
+  fs.mkdirSync(path.join(copyRoot, "web", "dist", "assets"), { recursive: true });
+  fs.writeFileSync(path.join(copyRoot, "web", "dist", "assets", "index-Zb4EWjw0.js"), "export {};\n");
+  fs.writeFileSync(path.join(copyRoot, "web", "dist", "assets", "materialdesignicons-webfont-Dp5v-WZN.woff2"), "font");
+  fs.writeFileSync(path.join(copyRoot, "web", "dist", "assets", "plain.js"), "export {};\n");
+  fs.writeFileSync(path.join(copyRoot, "web", "dist", "index-Zb4EWjw0.js"), "export {};\n");
 
   server = await startServer();
   base = server.base;
@@ -126,6 +135,36 @@ describe("static serving", () => {
     const head = await fetch(`${base}/`, { method: "HEAD" });
     assert.equal(head.status, 200);
     assert.equal(await head.text(), "");
+  });
+
+  // Runs before the 503 case below, which removes web/dist; node:test runs cases in order.
+  it("caches content-hashed assets under /assets/ forever and keeps everything else no-store", async () => {
+    const hashed = await fetch(`${base}/assets/index-Zb4EWjw0.js`);
+    assert.equal(hashed.status, 200);
+    assert.equal(hashed.headers.get("cache-control"), "public, max-age=31536000, immutable");
+
+    // A hash may contain a dash, so the whole tail after the name counts.
+    const dashedHash = await fetch(`${base}/assets/materialdesignicons-webfont-Dp5v-WZN.woff2`);
+    assert.equal(dashedHash.status, 200);
+    assert.equal(dashedHash.headers.get("cache-control"), "public, max-age=31536000, immutable");
+
+    // No hash segment: no-store, even under assets/.
+    const plain = await fetch(`${base}/assets/plain.js`);
+    assert.equal(plain.status, 200);
+    assert.equal(plain.headers.get("cache-control"), "no-store");
+
+    // A hashed-looking name outside assets/ is not a build asset: no-store.
+    const outside = await fetch(`${base}/index-Zb4EWjw0.js`);
+    assert.equal(outside.status, 200);
+    assert.equal(outside.headers.get("cache-control"), "no-store");
+
+    // index.html and the SPA fallback stay uncacheable.
+    const index = await fetch(`${base}/index.html`);
+    assert.equal(index.status, 200);
+    assert.equal(index.headers.get("cache-control"), "no-store");
+    const fallback = await fetch(`${base}/some/client/route`);
+    assert.equal(fallback.status, 200);
+    assert.equal(fallback.headers.get("cache-control"), "no-store");
   });
 
   it("answers 405 to methods other than GET and HEAD", async () => {
