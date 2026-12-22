@@ -85,6 +85,22 @@ describe("App", () => {
     expect(wrapper.find(".q-header").exists()).toBe(false);
   });
 
+  it("shows the admin panel for a legacy non-ASCII admin_path at its percent-encoded pathname", async () => {
+    // A legacy install may have a non-ASCII admin_path stored (the server rejects them now, but
+    // old rows remain): the browser percent-encodes the pathname, and App.vue decodes it before
+    // comparing, so /caf%C3%A9 still matches the stored "/café".
+    setLocation("/caf%C3%A9");
+    mockFetch({
+      "GET /api/state": { payload: { ...STATE, admin_path: "/café" } },
+      "GET /api/session": { payload: { authenticated: true } },
+    });
+    const wrapper = mountWithQuasar(App);
+    await flushPromises();
+
+    expect(wrapper.text()).toContain("Add tile");
+    expect(wrapper.find(".q-header").exists()).toBe(false);
+  });
+
   it("keeps the dashboard at any other path", async () => {
     setLocation("/somewhere-else");
     mockFetch(dashboardRoutes());

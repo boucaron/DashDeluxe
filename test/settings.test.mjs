@@ -39,6 +39,8 @@ describe("app settings", () => {
       ["/", /must not be \/ /],                    // the root path would make the whole app the admin panel
       ["///", /must not be \/ /],                  // only slashes
       ["//evil.com", /protocol-relative/],        // would render as an off-site href
+      ["/café", /letters, digits/],              // non-ASCII: the browser percent-encodes it in pathname, so the SPA could never match it
+      ["/pan%el", /letters, digits/],            // a raw % is not a valid path character either
       [42, /required/],                          // not a string
     ];
     for (const [adminPath, pattern] of invalid) {

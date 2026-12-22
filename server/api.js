@@ -306,7 +306,7 @@ async function updateProbeSettings({ db, req, res, probes }) {
 async function updateSettings({ db, req, res }) {
   const body = await readJson(req);
   const changes = [];
-  if (body.app_name !== undefined) changes.push(["app_name", requireString(body, "app_name")]);
+  if (body.app_name !== undefined) changes.push(["app_name", requireString(body, "app_name", LABEL_MAX)]);
   if (body.admin_path !== undefined) changes.push(["admin_path", checkAdminPath(requireString(body, "admin_path"))]);
   if (changes.length === 0) throw new HttpError(400, "nothing to update");
 
@@ -326,7 +326,7 @@ async function updateSettings({ db, req, res }) {
 
 async function createTab({ db, req, res }) {
   const body = await readJson(req);
-  const label = requireString(body, "label");
+  const label = requireString(body, "label", LABEL_MAX);
   const now = Date.now();
   const rank = nextRank(db, "SELECT count(*) AS c FROM tabs");
 
@@ -348,7 +348,7 @@ async function createTab({ db, req, res }) {
 async function updateTab({ db, req, res, params }) {
   const id = requireId(params.id);
   const body = await readJson(req);
-  const label = body.label === undefined ? null : requireString(body, "label");
+  const label = body.label === undefined ? null : requireString(body, "label", LABEL_MAX);
   if (label === null) throw new HttpError(400, "nothing to update");
 
   db.exec("BEGIN IMMEDIATE");
@@ -418,8 +418,8 @@ async function setTabRank({ db, req, res, params }) {
 async function createTile({ db, req, res }) {
   const body = await readJson(req);
   const tabId = requireId(body.tab_id, "tab_id");
-  const label = requireString(body, "label");
-  const url = checkTileUrl(requireString(body, "url"));
+  const label = requireString(body, "label", LABEL_MAX);
+  const url = checkTileUrl(requireString(body, "url", URL_MAX));
   const icons = resolveIcons(db, body, null);
   if (!icons.icon && !icons.icon_asset_id) throw new HttpError(400, "a tile needs an icon name or an uploaded image");
   const serverId = optionalServer(db, body.server_id);
@@ -453,8 +453,8 @@ async function updateTile({ db, req, res, params }) {
   const row = db.prepare("SELECT * FROM tiles WHERE id = ?").get(id);
   if (!row) throw new HttpError(404, "tile not found");
 
-  const label = body.label === undefined ? row.label : requireString(body, "label");
-  const url = body.url === undefined ? row.url : checkTileUrl(requireString(body, "url"));
+  const label = body.label === undefined ? row.label : requireString(body, "label", LABEL_MAX);
+  const url = body.url === undefined ? row.url : checkTileUrl(requireString(body, "url", URL_MAX));
   const serverId = body.server_id === undefined ? row.server_id : optionalServer(db, body.server_id);
   // Not sent keeps the current value; null switches the tile back to the default threshold.
   const degradedMs = body.degraded_ms === undefined ? row.degraded_ms : checkDegradedMs(body.degraded_ms);
@@ -561,7 +561,7 @@ function listServers({ db, res }) {
 
 async function createServer({ db, req, res }) {
   const body = await readJson(req);
-  const name = requireString(body, "name");
+  const name = requireString(body, "name", LABEL_MAX);
   db.exec("BEGIN IMMEDIATE");
   let createdId;
   try {
@@ -579,7 +579,7 @@ async function createServer({ db, req, res }) {
 async function updateServer({ db, req, res, params }) {
   const id = requireId(params.id);
   const body = await readJson(req);
-  const name = requireString(body, "name");
+  const name = requireString(body, "name", LABEL_MAX);
   db.exec("BEGIN IMMEDIATE");
   try {
     const changed = db.prepare("UPDATE servers SET name = ? WHERE id = ?").run(name, id);
@@ -720,12 +720,22 @@ export function sweepOrphanUploads(db) {
 
 // --- helpers ---
 
-function requireString(body, field) {
+// Length caps for the user-supplied strings that later render in the dashboard: labels, names
+// and the app name are short text; a tile url gets browser URL territory. Icon names need no cap:
+// they are whitelisted against the generated set.
+const LABEL_MAX = 100;
+const URL_MAX = 2000;
+
+function requireString(body, field, max) {
   const value = body?.[field];
   if (typeof value !== "string" || value.trim() === "") {
     throw new HttpError(400, `${field} is required`);
   }
-  return value.trim();
+  const trimmed = value.trim();
+  if (max !== undefined && trimmed.length > max) {
+    throw new HttpError(400, `${field} must be at most ${max} characters`);
+  }
+  return trimmed;
 }
 
 function requireId(value, field = "id") {
@@ -764,6 +774,12 @@ function checkAdminPath(value) {
   if (/^\/+$/.test(value)) throw new HttpError(400, "admin_path must not be / (only slashes)");
   // Protocol-relative ("//host") would render as an off-site href in the SPA's Admin link.
   if (value.startsWith("//")) throw new HttpError(400, "admin_path must not be protocol-relative");
+  // Browsers percent-encode non-ASCII characters in location.pathname, so a stored path with any
+  // would never match the SPA's comparison and the panel would be unreachable. Restrict to the
+  // characters a panel path needs anyway.
+  if (/[^A-Za-z0-9/_-]/.test(value)) {
+    throw new HttpError(400, "admin_path must contain only letters, digits, '-', '_' or '/'");
+  }
   return value.replace(/\/+$/, "");
 }
 

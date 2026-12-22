@@ -221,6 +221,23 @@ describe("api validation", () => {
     assert.deepEqual(after.json.entries.map((entry) => entry.action), ["audit.clear"]);
   });
 
+  it("rejects over-long strings on every capped field", async () => {
+    const longName = "x".repeat(101);
+    const longUrl = `https://example.invalid/${"y".repeat(2000)}`;
+    const cases = [
+      ["POST", "/api/tabs", { label: longName }, /label must be at most 100 characters/],
+      ["POST", "/api/tiles", { tab_id: 1, label: longName, url: "http://127.0.0.1:9/", icon: "mdi-server" }, /label must be at most 100 characters/],
+      ["POST", "/api/tiles", { tab_id: 1, label: "Tile", url: longUrl, icon: "mdi-server" }, /url must be at most 2000 characters/],
+      ["POST", "/api/servers", { name: longName }, /name must be at most 100 characters/],
+      ["PATCH", "/api/settings", { app_name: longName }, /app_name must be at most 100 characters/],
+    ];
+    for (const [method, path, body, pattern] of cases) {
+      const response = await request(api.base, method, path, { body, cookie });
+      assert.equal(response.status, 400, `${method} ${path} accepted an over-long string`);
+      assert.match(response.json.error, pattern);
+    }
+  });
+
   it("answers 404 for an unknown API route", async () => {
     const unknown = await request(api.base, "GET", "/api/nope");
     assert.equal(unknown.status, 404);

@@ -66,9 +66,10 @@ describe("JSON body limit", () => {
   });
 
   it("accepts a body just under the limit", async () => {
-    // The JSON wrapper adds a few bytes around the label; stay a clear 500 bytes under the cap.
-    const label = "a".repeat(JSON_LIMIT - 500);
-    const payload = JSON.stringify({ label });
+    // The size fixture pads an unknown field the route ignores, so the per-field length caps
+    // cannot interfere: the JSON wrapper adds a few bytes, and the payload stays a clear 500
+    // bytes under the cap.
+    const payload = JSON.stringify({ label: "Big body", pad: "a".repeat(JSON_LIMIT - 520) });
     assert.ok(payload.length < JSON_LIMIT, "the fixture itself must stay under the limit");
 
     const response = await fetch(`${api.base}/api/tabs`, {
