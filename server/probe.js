@@ -37,7 +37,13 @@ export function startProbes(db) {
         if (stopped) break;
         // The threshold comes from the row already selected: NULL inherits the default.
         const degradedMs = tile.degraded_ms ?? PROBE_DEFAULTS.degraded_ms;
-        writeStatus(db, tile.id, await check(tile.url, settings.timeout_ms, degradedMs));
+        try {
+          writeStatus(db, tile.id, await check(tile.url, settings.timeout_ms, degradedMs));
+        } catch (error) {
+          // A tile deleted mid-pass makes its status write fail (foreign key): log it and keep
+          // probing the rest, instead of letting one bad tile abort the whole pass.
+          console.error(`probe: tile ${tile.id} failed:`, error);
+        }
         await sleep(settings.gap_ms);
       }
     } finally {
@@ -56,8 +62,9 @@ export function startProbes(db) {
   }
 
   async function fire() {
-    // A failing pass (a tile deleted mid-pass, say) is logged and skipped: the loop must
-    // survive it, and an unawaited rejection would otherwise take the process down.
+    // A failing pass is logged and skipped: the loop must survive it, and an unawaited
+    // rejection would otherwise take the process down. Per-tile failures are handled inside
+    // the pass; this catch is for the pass-level work (reading settings and the tile list).
     inFlight = runOnce().catch((error) => console.error("probe pass failed:", error));
     await inFlight;
     if (!stopped) arm(probeSettings(db).interval_s);

@@ -38,6 +38,7 @@ describe("app settings", () => {
       ["/panel#top", /query or fragment/],
       ["/", /must not be \/ /],                    // the root path would make the whole app the admin panel
       ["///", /must not be \/ /],                  // only slashes
+      ["//evil.com", /protocol-relative/],        // would render as an off-site href
       [42, /required/],                          // not a string
     ];
     for (const [adminPath, pattern] of invalid) {

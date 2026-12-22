@@ -67,8 +67,9 @@ describe("AdminPanel sign-in", () => {
     expect(document.body.textContent).toContain("wrong password");
     expect(wrapper.find(".login").exists()).toBe(true); // still locked
     expect(wrapper.text()).not.toContain("Admin");
-    // The typed password is cleared, so a retry starts from an empty field.
-    expect(wrapper.find("input[type=password]").element.value).toBe("");
+    // A refused password stays in the field: the owner corrects it without retyping. The field
+    // is cleared only once the sign-in succeeds (which unmounts the card).
+    expect(wrapper.find("input[type=password]").element.value).toBe("not-the-password");
   });
 
   it("signs in on Enter without needing the button", async () => {

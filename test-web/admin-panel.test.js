@@ -85,6 +85,17 @@ describe("AdminPanel", () => {
     expect(buttonByText(wrapper.element, "Add tile")).toBeDefined();
   });
 
+  it("Dashboard button is a real link to / (vue-router is not installed; :to would render inert)", async () => {
+    const { wrapper } = await mountPanel(panelRoutes());
+
+    // QBtn renders an <a> only when given href; with :to (and no vue-router installed) it
+    // renders an inert <button>, which is the trap this case pins down.
+    const dashboard = wrapper.findAll("a").find((entry) => entry.text().includes("Dashboard"));
+    expect(dashboard).toBeDefined();
+    expect(dashboard.attributes("href")).toBe("/");
+    expect(buttonByText(wrapper.element, "Dashboard")).toBeUndefined();
+  });
+
   it("renders tabs and servers from state under the Tabs and servers section", async () => {
     const { wrapper } = await mountPanel(panelRoutes());
 

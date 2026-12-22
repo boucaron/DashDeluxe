@@ -317,16 +317,18 @@ async function createTab({ db, req, res }) {
   const rank = nextRank(db, "SELECT count(*) AS c FROM tabs");
 
   db.exec("BEGIN IMMEDIATE");
+  let createdId;
   try {
     const result = db.prepare("INSERT INTO tabs (label, rank, created_at, updated_at) VALUES (?, ?, ?, ?)")
       .run(label, rank, now, now);
-    record(db, "tab.create", "tabs", Number(result.lastInsertRowid), label);
+    createdId = Number(result.lastInsertRowid);
+    record(db, "tab.create", "tabs", createdId, label);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
-  sendJson(res, 201, { id: Number(lastInsertId(db, "tabs")), rank });
+  sendJson(res, 201, { id: createdId, rank });
 }
 
 async function updateTab({ db, req, res, params }) {
@@ -413,18 +415,20 @@ async function createTile({ db, req, res }) {
   const rank = nextRank(db, "SELECT count(*) AS c FROM tiles WHERE tab_id = ?", [tabId]);
 
   db.exec("BEGIN IMMEDIATE");
+  let createdId;
   try {
     const result = db.prepare(
       `INSERT INTO tiles (tab_id, server_id, label, action_kind, url, icon, icon_asset_id, degraded_ms, rank, created_at, updated_at)
        VALUES (?, ?, ?, 'link', ?, ?, ?, ?, ?, ?, ?)`,
     ).run(tabId, serverId, label, url, icons.icon, icons.icon_asset_id, degradedMs, rank, now, now);
-    record(db, "tile.create", "tiles", Number(result.lastInsertRowid), `${label} -> ${url}`);
+    createdId = Number(result.lastInsertRowid);
+    record(db, "tile.create", "tiles", createdId, `${label} -> ${url}`);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
-  sendJson(res, 201, { id: Number(lastInsertId(db, "tiles")), rank });
+  sendJson(res, 201, { id: createdId, rank });
 }
 
 async function updateTile({ db, req, res, params }) {
@@ -542,15 +546,17 @@ async function createServer({ db, req, res }) {
   const body = await readJson(req);
   const name = requireString(body, "name");
   db.exec("BEGIN IMMEDIATE");
+  let createdId;
   try {
     const result = db.prepare("INSERT INTO servers (name) VALUES (?)").run(name);
-    record(db, "server.create", "servers", Number(result.lastInsertRowid), name);
+    createdId = Number(result.lastInsertRowid);
+    record(db, "server.create", "servers", createdId, name);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
   }
-  sendJson(res, 201, { id: Number(lastInsertId(db, "servers")) });
+  sendJson(res, 201, { id: createdId });
 }
 
 async function updateServer({ db, req, res, params }) {
@@ -615,18 +621,20 @@ async function uploadIcon({ db, req, res }) {
   fs.writeFileSync(target, bytes, { flag: "wx" });
 
   db.exec("BEGIN IMMEDIATE");
+  let createdId;
   try {
     const result = db.prepare(
       "INSERT INTO icon_assets (filename, mime_type, byte_size, created_at) VALUES (?, ?, ?, ?)",
     ).run(filename, mime, bytes.length, Date.now());
-    record(db, "icon.create", "icon_assets", Number(result.lastInsertRowid), filename);
+    createdId = Number(result.lastInsertRowid);
+    record(db, "icon.create", "icon_assets", createdId, filename);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
     fs.unlinkSync(target);
     throw error;
   }
-  sendJson(res, 201, { id: Number(lastInsertId(db, "icon_assets")), filename, url: `/icons/${filename}` });
+  sendJson(res, 201, { id: createdId, filename, url: `/icons/${filename}` });
 }
 
 /** Deletes an uploaded image. Tiles still using it must be given a bundled icon name first. */
@@ -706,6 +714,8 @@ function checkAdminPath(value) {
   // Only-slash paths are rejected before the strip below: "/" would make the entire app the
   // admin panel and leave the dashboard unreachable.
   if (/^\/+$/.test(value)) throw new HttpError(400, "admin_path must not be / (only slashes)");
+  // Protocol-relative ("//host") would render as an off-site href in the SPA's Admin link.
+  if (value.startsWith("//")) throw new HttpError(400, "admin_path must not be protocol-relative");
   return value.replace(/\/+$/, "");
 }
 
@@ -754,10 +764,6 @@ function resolveIcons(db, body, existing) {
 
 function nextRank(db, sql, params = []) {
   return db.prepare(sql).get(...params).c;
-}
-
-function lastInsertId(db, table) {
-  return db.prepare(`SELECT max(id) AS id FROM ${table}`).get().id ?? 1;
 }
 
 /** Builds a path inside data/uploads. The filename comes from a database row, so a

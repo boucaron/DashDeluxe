@@ -54,8 +54,10 @@ async function signIn() {
     // The session cookie is only set once the call resolves, so this is the sole point the
     // panel may show as authenticated.
     authenticated.value = true;
+    // Cleared only on success: a failed sign-in must keep the typed password so the owner
+    // can correct it without retyping.
+    password.value = "";
   });
-  password.value = "";
 }
 
 async function signOut() {
@@ -271,7 +273,7 @@ function saveSettings() {
       <div class="row items-center q-mb-md">
         <div class="text-h6">Admin</div>
         <q-space />
-        <q-btn flat label="Dashboard" :to="'/'" />
+        <q-btn flat label="Dashboard" :href="'/'" />
         <q-btn flat :icon="darkMode ? 'mdi-weather-sunny' : 'mdi-weather-night'"
           :aria-label="darkMode ? 'Switch to day mode' : 'Switch to night mode'"
           :title="darkMode ? 'Switch to day mode' : 'Switch to night mode'"

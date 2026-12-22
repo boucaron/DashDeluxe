@@ -134,11 +134,21 @@ function sendFile(res, status, contentType, file) {
 }
 
 // A probe may be mid-write when shutdown starts: wait for it before closing the database.
+// server.close's callback only fires once every connection has ended, and a keep-alive
+// client may hold one open indefinitely: the force-exit timer guarantees shutdown completes
+// (and the database closes) even while a connection lingers.
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.on(signal, () => {
     void (async () => {
       await probes.stop();
-      server.close(() => db.close());
+      const force = setTimeout(() => {
+        db.close();
+        process.exit(0);
+      }, 2_000);
+      server.close(() => {
+        clearTimeout(force);
+        db.close();
+      });
     })();
   });
 }
