@@ -1,6 +1,6 @@
 # DashDeluxe — SQLite schema design
 
-Data layer for a personal LAN dashboard: tiles (clickable entries with an icon and a target) grouped into user-defined tabs, an HTTP API, a single owner/admin, and background status probes. Vue 3.5 + Quasar frontend, SQLite backend. This document covers entities, DDL, ordering, icons, status probes, auth, migrations and seed data. It contains no application code.
+Data layer for a personal LAN dashboard: tiles (clickable entries with an icon and a target) grouped into user-defined tabs, an HTTP API, a single owner/admin, and background status probes. Vue 3.5 + Quasar frontend, SQLite backend. This document covers entities, DDL, ordering, icons, status probes, settings, auth, migrations and seed data. It contains no application code.
 
 ## Assumptions (decided with the owner)
 
@@ -22,7 +22,7 @@ Data layer for a personal LAN dashboard: tiles (clickable entries with an icon a
 - `tile_status` — the latest probe result per tile (state, latency, the threshold that produced it, when checked). One row per tile, overwritten in place.
 - `admin_auth` — single-row table holding the owner's password hash; `CHECK (id = 1)` enforces exactly one admin.
 - `sessions` — server-side login sessions: SHA-256 hashes of bearer tokens plus expiry, so a leaked database dump yields no usable logins.
-- `settings` — key/value app configuration (app name, admin panel path).
+- `settings` — key/value app configuration: app name, admin panel path, and the probe loop's interval, timeout and gap (see Settings).
 - `audit_log` — append-only record of admin edits. Optional: drop it if "what did I change last week" is not wanted.
 
 ## Schema-wide decisions
@@ -78,7 +78,7 @@ CREATE TABLE tiles (
   created_at     INTEGER NOT NULL,
   updated_at     INTEGER NOT NULL,
   -- A link tile must carry a URL, written as an implication so adding a kind widens
-  -- this clause instead of invalidating rows: see "Tile actions".
+  -- this clause instead of invalidating rows.
   CHECK (action_kind <> 'link' OR (url IS NOT NULL AND url <> '')),
   -- Exactly one icon source: a bundled-set name or an uploaded asset.
   CHECK (
@@ -135,19 +135,19 @@ Seed data — the UI is never empty on first run:
 
 ```sql
 INSERT INTO settings (key, value, updated_at) VALUES
-  ('app_name',   'DashDeluxe',     CAST(strftime('%s', 'now') AS INTEGER) * 1000),
-  ('admin_path', '/panel-9c2f71',  CAST(strftime('%s', 'now') AS INTEGER) * 1000);
+  ('app_name',   'DashDeluxe',    CAST(strftime('%s', 'now') AS INTEGER) * 1000),
+  ('admin_path', '/panel',        CAST(strftime('%s', 'now') AS INTEGER) * 1000);
 
 INSERT INTO tabs (label, rank, created_at, updated_at) VALUES
-  ('Quick access', 0, CAST(strftime('%s', 'now') AS INTEGER) * 1000, CAST(strftime('%s', 'now') AS INTEGER) * 1000),
-  ('Infrastructure', 1, CAST(strftime('%s', 'now') AS INTEGER) * 1000, CAST(strftime('%s', 'now') AS INTEGER) * 1000);
+  ('Quick access',   0, CAST(strftime('%s','now') AS INTEGER) * 1000, CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('Infrastructure', 1, CAST(strftime('%s','now') AS INTEGER) * 1000, CAST(strftime('%s','now') AS INTEGER) * 1000);
 
 INSERT INTO servers (name) VALUES ('nas'), ('hypervisor');
 
 INSERT INTO tiles (tab_id, label, icon, url, server_id, rank, created_at, updated_at) VALUES
-  (1, 'Example: local dashboard', 'mdi-view-dashboard',    'http://localhost:8080',       NULL, 0, CAST(strftime('%s','now') AS INTEGER)*1000, CAST(strftime('%s','now') AS INTEGER)*1000),
-  (1, 'Example: docs',            'mdi-book-open-variant', 'https://example.com/docs',    NULL, 1, CAST(strftime('%s','now') AS INTEGER)*1000, CAST(strftime('%s','now') AS INTEGER)*1000),
-  (2, 'Example: hypervisor UI',   'mdi-server',            'https://192.168.1.10:8006',   2,    0, CAST(strftime('%s','now') AS INTEGER)*1000, CAST(strftime('%s','now') AS INTEGER)*1000);
+  (1, 'Example: local dashboard', 'mdi-view-dashboard',    'http://localhost:8080',     NULL, 0, CAST(strftime('%s','now') AS INTEGER)*1000, CAST(strftime('%s','now') AS INTEGER)*1000),
+  (1, 'Example: docs',            'mdi-book-open-variant', 'https://example.com/docs',  NULL, 1, CAST(strftime('%s','now') AS INTEGER)*1000, CAST(strftime('%s','now') AS INTEGER)*1000),
+  (2, 'Example: hypervisor UI',   'mdi-server',            'https://192.168.1.10:8006', 2,    0, CAST(strftime('%s','now') AS INTEGER)*1000, CAST(strftime('%s','now') AS INTEGER)*1000);
 
 PRAGMA user_version = 1;
 ```
@@ -156,8 +156,8 @@ Seed notes:
 
 - Two example tabs and three `link` tiles with placeholder URLs, labelled "Example" so the grouped UI is demonstrable immediately. The owner edits or deletes them in the admin panel.
 - **No password is seeded.** `admin_auth` starts empty; a first-run setup flow creates the row with the hash of the owner's chosen password. A default credential would be a standing vulnerability.
-- `admin_path` seeds an example value the owner must change. See Auth for why the path is not a security control.
-- `tile_status`, `icon_assets`, `sessions` and `audit_log` start empty. Tiles without a status row render as "unknown" until the first probe.
+- `admin_path` seeds `/panel`; the owner changes it under Settings -> Admin panel path if another path is wanted. See Auth for why the path is not a security control.
+- `tile_status`, `icon_assets`, `sessions` and `audit_log` start empty. Tiles without a status row render an "unprobed" badge until the first probe.
 
 ## Ordering: integer rank, dense per tab
 
@@ -204,17 +204,17 @@ COMMIT;
 
 `tiles.icon` holds a name from the Material Design Icons set (`mdi-server`, `mdi-view-dashboard`, ...) rendered by Quasar's `<q-icon :name="...">`. Uploaded images go in `icon_assets`, and the two are mutually exclusive via the table CHECK: exactly one of `icon` / `icon_asset_id` is set.
 
-Why uploaded bytes live on disk (`data/uploads/<id>-<filename>`) rather than as BLOBs: a database backup then stays meaningful without also carrying image bytes, the upload path is served by a plain static route, and the file can be replaced or deleted without touching the DB. `icon_assets.filename` stores the stored name; `byte_size` and `mime_type` are recorded so serving can set correct headers without re-reading the file.
+Why uploaded bytes live on disk (`data/uploads/`) rather than as BLOBs: a database backup then stays meaningful without also carrying image bytes, the upload path is served by a plain static route, and the file can be replaced or deleted without touching the DB. The server names each stored file `icon-<uuid>.<ext>` from the request's content type (png -> `.png`, jpeg -> `.jpg`, webp -> `.webp`); the uploaded filename is not kept. `icon_assets.filename` stores that name; `byte_size` and `mime_type` are recorded for the admin list, while `/icons/<filename>` sets the content type from the file extension — only `.png`, `.jpg`, `.jpeg` and `.webp` are mapped, everything else 404s.
 
 Why svg is refused: an SVG served from the application's own origin can carry script, which is a stored-XSS vector reachable by every tile that renders it. Accepting png/jpeg/webp removes the class entirely. If svg becomes necessary, serve uploads with `Content-Security-Policy: default-src 'none'` and `X-Content-Type-Options: nosniff`, and reject documents containing `<script>` or event-handler attributes.
 
 Icon names are validated by the API against every `.mdi-<name>` class rule in the bundled stylesheet: the generated list is checked in at `icons.generated.js` (regenerate with `npm run icons:generate`, which reads node_modules/@quasar/extras/exports/mdi-v7/mdi-v7.css and never touches the network) and backs both the picker's search and the save-time check, so a typo is rejected instead of rendering an empty tile.
 
-Deleting an uploaded asset that a tile still uses is **blocked by the CHECK**, not silently repaired: `ON DELETE SET NULL` would null `icon_asset_id`, leaving neither icon source set, so SQLite rejects the `DELETE` itself. Verified on 3.55. The API must therefore set a bundled icon name on the affected tiles in the same transaction as the asset delete.
+Deleting an uploaded asset that a tile still uses is **blocked by the CHECK**, not silently repaired: `ON DELETE SET NULL` would null `icon_asset_id`, leaving neither icon source set, so SQLite rejects the `DELETE` itself. Verified on 3.55. The API must therefore set a bundled icon name on the affected tiles in the same transaction as the asset delete: `DELETE /api/icons/:id` answers 409 while any tile still uses the image unless `?fallback_icon=<mdi-name>` is given, and the fallback passes the same generated-list check as a tile save.
 
 ## Status probes
 
-`tile_status` holds one row per tile, overwritten in place (a history table is not wanted for a personal dashboard). Columns: `state` (`up`, `degraded`, `down`, `unknown`), `probe` (which vantage point produced the result), `status_code`, `latency_ms`, `degraded_ms`, `detail`, `checked_at`. The rule, stated plainly: **any HTTP answer is `up`** — the status code is recorded in `status_code` and shown on the tile, but it does not change the state, so a protected service answering 401/403 reads as up rather than amber. A response that completed slower than the tile's threshold is **`degraded`**: reachable but slow. The threshold is per tile: `tiles.degraded_ms`, NULL meaning "use the default" (400 ms, `PROBE_DEFAULTS.degraded_ms` in `server/probe.js`), whole milliseconds since migration 005; the `servers` table plays no part. Each status row records the threshold that produced it in `tile_status.degraded_ms` (NULL when no latency was measured), so an amber row still explains itself after the owner retunes the tile. Only a connection failure or timeout is **`down`**. The `degraded` state arrived with migration `002_tile_status_degraded.sql`; SQLite cannot widen a CHECK in place, so that migration rebuilds the table.
+`tile_status` holds one row per tile — every `link` tile with a URL, which is all v1 tiles — overwritten in place (a history table is not wanted for a personal dashboard). Columns: `state` (`up`, `degraded`, `down`, `unknown`), `probe` (which vantage point produced the result), `status_code`, `latency_ms`, `degraded_ms`, `detail`, `checked_at`. Each pass issues a plain `GET` per target with redirects followed. The rule, stated plainly: **any HTTP answer is `up`** — the status code is recorded in `status_code` and shown on the tile, but it does not change the state, so a protected service answering 401/403 reads as up rather than amber. A response whose latency is at or above the tile's threshold (`latency_ms >= degraded_ms`) is **`degraded`**: reachable but slow. The threshold is per tile: `tiles.degraded_ms`, NULL meaning "use the default" (400 ms, `PROBE_DEFAULTS.degraded_ms` in `server/probe.js`), whole milliseconds since migration 005; the `servers` table plays no part. Each status row records the threshold that produced it in `tile_status.degraded_ms` (NULL when no latency was measured), so an amber row still explains itself after the owner retunes the tile. Only a connection failure or timeout is **`down`** — the timeout is the per-target `probe_timeout_ms` enforced with `AbortSignal.timeout`, and `detail` records `unreachable from dashboard host: <error code or message>`. The `degraded` state arrived with migration `002_tile_status_degraded.sql`; SQLite cannot widen a CHECK in place, so that migration rebuilds the table. Nothing writes `'unknown'`: the CHECK still allows it (001 defined it), but every writer produces `up`, `degraded` or `down`, and a tile with no status row renders an 'unprobed' badge until its first pass.
 
 In v1 the backend host performs every check, so `probe` is always `'host'`. The column exists because "internal vs external" is a statement about *where the check ran*, and that distinction only becomes real once something runs on another machine. Concretely:
 
@@ -238,15 +238,29 @@ CHECK (action_kind <> 'link' OR (url IS NOT NULL AND url <> ''))
 
 It is written as an implication rather than `action_kind = 'link' AND url IS NOT NULL`, so widening it later replaces one clause instead of invalidating rows: a second kind turns it into a per-kind form (`link` requires `url`, `ssh` requires `ssh_host`, ...). That is why the discriminator column stays with a single value: dropping it would make every future kind a rename-and-rewrite rather than a widening.
 
+## Settings
+
+Every setting is a row in `settings`. Writers validate before storing; readers fall back to defaults for keys never written, so an existing database keeps running until the owner edits values in the admin panel. `GET /api/probe-settings` answers the effective probe values with defaults filled in; both probe routes require a session.
+
+| Key | Default | Written by | Bounds / validation |
+| --- | --- | --- | --- |
+| `app_name` | seeded `DashDeluxe` | `PATCH /api/settings` | non-empty string |
+| `admin_path` | seeded `/panel` | `PATCH /api/settings` | starts with `/`, no whitespace, no `?` or `#` (the SPA compares `window.location.pathname` to it) |
+| `probe_interval_s` | 300 (about five minutes), never seeded | `PATCH /api/probe-settings`, field `interval_s` | integer 1..3600, seconds |
+| `probe_timeout_ms` | 5000, never seeded | `PATCH /api/probe-settings`, field `timeout_ms` | integer 1..3600000, milliseconds |
+| `probe_gap_ms` | 250, never seeded | `PATCH /api/probe-settings`, field `gap_ms` | integer 1..3600000, milliseconds |
+
+Per-tile thresholds are not settings keys: `tiles.degraded_ms` is NULL (= inherit the 400 ms default, `PROBE_DEFAULTS.degraded_ms` in `server/probe.js`) or an integer 1..3600000 — checked by the API's `checkDegradedMs` and, since migration 005, by the column's own CHECK.
+
 ## Auth
 
 **Password: scrypt with a per-password salt.** Node's standard library provides `crypto.scrypt` natively; Argon2id would need a native or WASM dependency for one credential on a LAN tool. Scrypt at N=2^14, r=8, p=1 with 32-byte output is adequate against offline attack given rate-limited logins.
 
-Storage is one self-describing string in `admin_auth.password_hash`, e.g. `scrypt:16384:8:1:<base64 salt>:<base64 32-byte hash>`. Parameters travel with the hash, so upgrading them is a rehash on next successful login, not a migration.
+Storage is one self-describing string in `admin_auth.password_hash`: `scrypt:16384:8:1:<hex salt>:<hex 32-byte key>`. Parameters travel with the hash, so old rows stay parseable if parameters are ever upgraded; v1 has no rehash-on-login path — a stored hash keeps its original parameters.
 
-**Sessions.** On login the API generates a 32-byte random token (`crypto.randomBytes(32)`, base64url) and stores only its SHA-256 hex digest (64 chars, CHECKed) in `sessions`. Consequences: a database leak yields no usable sessions; high-entropy tokens need no rotation scheme, just a fresh row per login; absolute expiry (`expires_at`, 24 hours, decided with the owner) with opportunistic deletion of expired rows via `idx_sessions_expires`; changing the password deletes all sessions.
+**Sessions.** On login the API generates a 32-byte random token (`crypto.randomBytes(32)`, base64url) and stores only its SHA-256 hex digest (64 chars, CHECKed) in `sessions`. Consequences: a database leak yields no usable sessions; high-entropy tokens need no rotation scheme, just a fresh row per login; absolute expiry (`expires_at`, 24 hours, decided with the owner), with an expired row deleted when looked up and the table purged at every successful login (`idx_sessions_expires` serves both). The browser holds the token in the `dd_session` cookie: `Path=/; HttpOnly; SameSite=Lax`, no `Secure` because LAN use is plain HTTP. Revocation is per session — logout deletes that row and clears the cookie. There is no password change in v1, so no revoke-all path exists (`destroyAllSessions` in `server/auth.js` is exported but uncalled).
 
-**Admin panel path.** `settings.admin_path` holds the panel and login path. Stated plainly: this is a path choice, not a security control. It avoids accidental discovery — bookmarks, server logs, LAN crawlers — but provides no authentication. Every mutating API route enforces session auth regardless of the path it was reached through. Login rate limiting belongs to the API layer, not the schema.
+**Admin panel path.** `settings.admin_path` holds the panel and login path. Stated plainly: this is a path choice, not a security control. It avoids accidental discovery — bookmarks, server logs, LAN crawlers — but provides no authentication. Every mutating API route enforces session auth regardless of the path it was reached through. Login rate limiting belongs to the API layer, not the schema: per remote address, a five-minute window starting at the first attempt allows 10 attempts and answers 429 beyond that; the counter is in-memory and process-local, and clears on a successful login.
 
 ## Migrations
 
@@ -260,8 +274,10 @@ Example: `002_tile_status_degraded.sql` widens `tile_status.state` to include `'
 
 The rounding is a choice, not a default: rejecting the migration would leave the app unable to start until someone edited the file by hand, and a threshold of 1.5 ms has no meaning worth preserving — 2 is the honest whole number. A row already outside the range cannot exist (migration 003's CHECK refused it), so nothing is rounded into validity; anything stored with some other type falls through the `CASE` and the CHECK refuses it, failing the migration loudly rather than guessing.
 
-## Remaining questions
+The five files are `001_init.sql` through `005_tile_degraded_ms_integer.sql`; a database that has run all of them reports `PRAGMA user_version = 5`.
 
-1. Initial admin path: seeded example `/panel-9c2f71`, or generated randomly at first run, or fixed by environment at deploy time?
-2. Keep `audit_log`? It is optional and cheap; drop it if unwanted.
-3. Probe cadence and timeout values — decided: settings (`probe_interval_s` in seconds, default 300; `probe_timeout_ms`; `probe_gap_ms`); see Status probes.
+## Decided questions
+
+1. Initial admin path: seeded as `/panel` by migration 001 — not generated randomly, not fixed by environment. The owner changes it under Settings -> Admin panel path.
+2. `audit_log` is kept: every admin edit appends a row (logins and setup are logged too), `GET /api/audit` lists the latest 50 newest first, and the panel offers an explicit "Clear log" whose wipe is itself logged. No rotation or purge exists.
+3. Probe cadence and timeout values — decided: settings (`probe_interval_s` in seconds, default 300; `probe_timeout_ms`; `probe_gap_ms`); see Status probes and Settings.
