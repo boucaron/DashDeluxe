@@ -89,6 +89,29 @@ describe("TileForm", () => {
     expect(document.body.textContent).toContain("degraded_ms must be null, or a positive integer of milliseconds");
   });
 
+  it("refuses a negative or fractional threshold with the API's message", async () => {
+    for (const junk of ["-5", "1.5", "0"]) {
+      const { calls } = mockFetch(NEW_TILE_ROUTES());
+      const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });
+
+      // Same v-model seam as the non-numeric case: the value reaches the form as typed.
+      const threshold = wrapper.findAllComponents(QInput).find((input) => input.props("type") === "number");
+      expect(threshold).toBeDefined();
+      threshold.vm.$emit("update:modelValue", junk);
+      await flushPromises();
+
+      await buttonByText(wrapper.element, "Save").click();
+      await flushPromises();
+
+      // The API rule is "null or a positive integer": anything else is refused client-side with
+      // the same message, instead of traveling to the server for a round trip.
+      expect(calls, `degraded_ms ${junk} was sent`).toHaveLength(0);
+      expect(wrapper.emitted("saved")).toBeUndefined();
+      expect(document.body.textContent).toContain("degraded_ms must be null, or a positive integer of milliseconds");
+      cleanupMounts();
+    }
+  });
+
   it("offers an explicit 'No server' option that submits null", async () => {
     const { calls } = mockFetch(NEW_TILE_ROUTES());
     const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });

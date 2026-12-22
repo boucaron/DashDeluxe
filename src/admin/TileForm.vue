@@ -49,10 +49,12 @@ watch(() => props.servers, (servers) => {
 async function save() {
   // Blank means inherit the default; the API rejects anything else it cannot use. Non-numeric junk
   // parses to NaN, which JSON.stringify sends as null — a silent "inherit the default" the owner did
-  // not choose — so the API's own rule is enforced here, before the payload exists.
+  // not choose — so the API's "null or positive integer" rule is enforced here before the payload
+  // exists. The API's upper bound stays server-side: its message names the limit, which the client
+  // deliberately does not hardcode.
   const typed = String(degradedMs.value ?? "").trim();
   const threshold = typed === "" ? null : Number(typed);
-  if (threshold !== null && !Number.isFinite(threshold)) {
+  if (threshold !== null && (!Number.isInteger(threshold) || threshold < 1)) {
     notify.notify({ type: "negative", message: "degraded_ms must be null, or a positive integer of milliseconds" });
     return;
   }
