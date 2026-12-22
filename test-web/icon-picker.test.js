@@ -1,7 +1,7 @@
 // createIconPicker(): the contract its consumers destructure against. It returns exactly `options`
-// (a ref of the names the q-select shows) and `filter` (the @filter callback), opens with the curated
-// shortlist, and only ever offers a name server/api.js accepts as a tile icon. A module contract, so
-// it needs no mount and no fetch: nothing from support.js is used here.
+// (a ref of the names the q-select shows) and `filter` (the @filter callback), shows the curated
+// shortlist while nothing is typed, and only ever offers a name server/api.js accepts as a tile
+// icon. A module contract, so it needs no mount and no fetch: nothing from support.js is used here.
 
 import { describe, expect, it } from "vitest";
 import { createIconPicker } from "../src/admin/icon-picker.js";
@@ -33,6 +33,17 @@ describe("createIconPicker", () => {
     // would let the form submit something the server answers with 400.
     const generated = new Set(ALL_ICON_NAMES);
     expect(picker.options.value.filter((name) => !generated.has(name))).toEqual([]);
+  });
+
+  it("answers an empty search with the curated shortlist, not every generated glyph", () => {
+    const picker = createIconPicker();
+
+    // Quasar calls @filter with "" when the menu opens (showPopup filters the untouched input, and
+    // the innerValue watcher does the same), so an empty needle must not widen the list to all of
+    // the generated names — that is what made opening render every glyph before the fix.
+    const shown = applyFilter(picker, "");
+    expect(shown.length).toBe(ICON_NAMES.length);
+    expect(shown).toEqual(ICON_NAMES);
   });
 
   it("narrows the generated list to what was typed, reaching glyphs the shortlist omits", () => {

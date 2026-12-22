@@ -135,6 +135,13 @@ async function upload(file) {
           accept="image/png,image/jpeg,image/webp" @update:model-value="upload">
           <template #prepend>{{ assetId !== null ? "uploaded image in use" : "" }}</template>
         </q-file>
+        <!-- Switching back is a stated choice, like the explicit "No server" option: it only
+             re-points the form at the bundled name. The uploaded file stays on the server for the
+             icon list to delete explicitly; a toggle must not remove server-side data silently. -->
+        <div v-if="assetId !== null" class="row items-center q-gutter-sm q-mt-xs">
+          <q-btn flat dense label="Use a bundled icon instead" @click="assetId = null" />
+          <span class="text-caption text-grey">The uploaded image stays on the server; delete it from the admin panel's Uploaded icons list.</span>
+        </div>
       </div>
     </q-card-section>
     <q-separator />

@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import TileForm from "../src/admin/TileForm.vue";
+import { ICON_NAMES } from "../src/icons.js";
 import { ALL_ICON_NAMES } from "../icons.generated.js";
 import { buttonByText, cleanupMounts, mockFetch, mountWithQuasar, openSelect, resetEnvironment, STATE } from "./support.js";
 
@@ -107,6 +108,20 @@ describe("TileForm", () => {
     expect(wrapper.emitted("saved")).toBeUndefined();
   });
 
+  it("opens the icon select with the curated shortlist, not every generated glyph", async () => {
+    mockFetch(NEW_TILE_ROUTES());
+    const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });
+
+    // Quasar filters with an empty input as the menu opens; the picker answers with the curated
+    // shortlist. Quasar renders only a slice of the option list (aria-setsize carries its true
+    // size), so the count is read from there and every rendered name checked against the
+    // shortlist: before the fix the empty filter offered all generated names instead.
+    const options = await openSelect(wrapper, "Icon");
+    expect(options.length).toBeGreaterThan(0);
+    expect(options[0].getAttribute("aria-setsize")).toBe(String(ICON_NAMES.length));
+    expect(options.map((option) => option.textContent.trim()).every((name) => ICON_NAMES.includes(name))).toBe(true);
+  });
+
   it("renders bundled icon choices in the icon select", async () => {
     mockFetch(NEW_TILE_ROUTES());
     const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });
@@ -115,8 +130,8 @@ describe("TileForm", () => {
     const options = await openSelect(wrapper, "Icon");
     expect(options.length).toBeGreaterThan(0);
 
-    // Quasar filters with an empty input as the menu opens, so the rendered slice comes from the
-    // generated list; every name in it is one server/api.js accepts as a tile icon.
+    // Every offered name is one server/api.js accepts as a tile icon, whether the menu opened with
+    // the shortlist or was narrowed by typing.
     const bundled = new Set(ALL_ICON_NAMES);
     expect(options.map((option) => option.textContent.trim()).filter((name) => !bundled.has(name))).toEqual([]);
   });
@@ -194,6 +209,40 @@ describe("TileForm", () => {
     expect(calls.at(-1).path).toBe("/api/tiles");
     expect(calls.at(-1).body.icon).toBe("mdi-server");
     expect(calls.at(-1).body.icon_asset_id).toBeUndefined();
+  });
+
+  it("switches back to a bundled icon through an explicit control without deleting the upload", async () => {
+    const { calls } = mockFetch({
+      "POST /api/icons": { status: 201, payload: { id: 42, filename: "icon-a.png" } },
+      "POST /api/tiles": { status: 201, payload: { id: 99 } },
+      // Mocked so the test can prove the toggle never calls it; an unmocked route would throw.
+      "DELETE /api/icons/42": { status: 200, payload: {} },
+    });
+    const wrapper = mountWithQuasar(TileForm, { props: { tabs: STATE.tabs, servers: STATE.servers } });
+
+    // No upload in use yet: the switch-back control is not shown.
+    expect(buttonByText(wrapper.element, "Use a bundled icon instead")).toBeUndefined();
+
+    await pickFile(wrapper, new File([new Uint8Array([1, 2, 3])], "icon.png", { type: "image/png" }));
+
+    const switchBack = buttonByText(wrapper.element, "Use a bundled icon instead");
+    expect(switchBack).toBeDefined();
+    await switchBack.click();
+    await flushPromises();
+
+    // The name select is live again and its pick is what saves; no asset id travels with it.
+    const iconField = wrapper.findAll(".q-field").find((field) => field.text().includes("Icon"));
+    expect(iconField.classes()).not.toContain("q-field--disabled");
+
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    expect(calls.at(-1)).toMatchObject({ method: "POST", path: "/api/tiles" });
+    expect(calls.at(-1).body.icon).toBe("mdi-server");
+    expect(calls.at(-1).body.icon_asset_id).toBeUndefined();
+    // The toggle only re-points the form: the uploaded image stays on the server for the icon
+    // list to delete explicitly, so no DELETE reaches the API from the form.
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
   });
 
   it("updates the existing tile through PATCH when editing", async () => {
