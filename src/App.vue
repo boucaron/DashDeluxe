@@ -1,7 +1,7 @@
 <script setup>
 // Root component: loads state, shows the tab bar and tile grid, or the admin panel at its path.
 
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useQuasar } from "quasar";
 import TileCard from "./components/TileCard.vue";
 import AdminPanel from "./admin/AdminPanel.vue";
@@ -33,7 +33,45 @@ function normalizedPathname() {
 // same way, so visiting /panel/ opens the panel like /panel does.
 const isAdmin = computed(() => normalizedPathname() === (state.value?.admin_path ?? "/panel"));
 
-onMounted(load);
+// The probe loop re-checks tile statuses every probe_interval_s (default 300 s, server/probe.js), so
+// polling every 60 s while the tab is visible catches a fresh pass without asking the server more
+// often than the data can change: at most one probe pass is missed between two polls.
+const POLL_INTERVAL_MS = 60_000;
+
+let pollTimer = null;
+
+function armPolling() {
+  if (pollTimer !== null) return; // a visible tab keeps one timer; never stack
+  pollTimer = setInterval(() => {
+    if (document.visibilityState === "visible") load();
+  }, POLL_INTERVAL_MS);
+}
+
+function disarmPolling() {
+  if (pollTimer === null) return;
+  clearInterval(pollTimer);
+  pollTimer = null;
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === "visible") {
+    load(); // refresh whatever the probe loop changed while the tab was away
+    armPolling();
+  } else {
+    disarmPolling(); // a hidden tab polls nothing
+  }
+}
+
+onMounted(() => {
+  load();
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  if (document.visibilityState === "visible") armPolling();
+});
+
+onUnmounted(() => {
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  disarmPolling();
+});
 
 async function load() {
   try {

@@ -2,7 +2,7 @@
 // and the dark-mode toggle in the header. fetch is mocked with a fixed /api/state payload; no live
 // server is involved.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import { Dark } from "quasar";
 import App from "../src/App.vue";
@@ -159,5 +159,86 @@ describe("App", () => {
     await flushPromises();
 
     expect(document.body.textContent).toContain("request failed (502)");
+  });
+});
+
+describe("App freshness (visibility refetch + polling)", () => {
+  // jsdom puts visibilityState only on Document.prototype with value "visible", so a configurable
+  // own property on document shadows it for the test; afterEach deletes it again.
+  function setStateVisibility(value) {
+    Object.defineProperty(document, "visibilityState", { value, configurable: true });
+  }
+
+  function fireVisibilityChange() {
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  function stateFetches(calls) {
+    return calls.filter((call) => call.method === "GET" && call.path === "/api/state").length;
+  }
+
+  beforeEach(() => {
+    resetEnvironment();
+  });
+
+  afterEach(() => {
+    cleanupMounts();
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, "visibilityState");
+  });
+
+  it("refetches state when the tab becomes visible again, and not while hidden", async () => {
+    const { calls } = mockFetch(dashboardRoutes());
+    mountWithQuasar(App);
+    await flushPromises();
+    const before = stateFetches(calls);
+
+    setStateVisibility("hidden");
+    fireVisibilityChange();
+    await flushPromises();
+    expect(stateFetches(calls)).toBe(before);
+
+    setStateVisibility("visible");
+    fireVisibilityChange();
+    await flushPromises();
+    expect(stateFetches(calls)).toBe(before + 1);
+  });
+
+  it("polls every 60s while visible, and stops polling while hidden", async () => {
+    vi.useFakeTimers();
+    const { calls } = mockFetch(dashboardRoutes());
+    mountWithQuasar(App);
+    await flushPromises();
+    const before = stateFetches(calls);
+
+    // Visible (jsdom default) on mount: the poll timer is armed and fires at 60s.
+    vi.advanceTimersByTime(60_000);
+    await flushPromises();
+    expect(stateFetches(calls)).toBe(before + 1);
+
+    // Hidden: the visibilitychange handler disarms the timer, so later advances fetch nothing.
+    setStateVisibility("hidden");
+    fireVisibilityChange();
+    await flushPromises();
+    vi.advanceTimersByTime(180_000);
+    await flushPromises();
+    expect(stateFetches(calls)).toBe(before + 1);
+  });
+
+  it("removes the listener and the poll timer on unmount", async () => {
+    vi.useFakeTimers();
+    const { calls } = mockFetch(dashboardRoutes());
+    const wrapper = mountWithQuasar(App);
+    await flushPromises();
+    const before = stateFetches(calls);
+
+    wrapper.unmount();
+
+    // Neither a visibilitychange event nor the armed interval may trigger a fetch afterwards.
+    setStateVisibility("visible");
+    fireVisibilityChange();
+    vi.advanceTimersByTime(120_000);
+    await flushPromises();
+    expect(stateFetches(calls)).toBe(before);
   });
 });
