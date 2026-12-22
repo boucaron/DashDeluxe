@@ -270,25 +270,81 @@ describe("AdminPanel", () => {
     expect(numbers()).toEqual([45, 3_000, 100]); // the answered values replace the form's
   });
 
-  it("reports a rejected probe-settings save and keeps the typed values", async () => {
+  it("rejects an out-of-range interval in the UI before any request, then accepts the bound", async () => {
     const { wrapper, calls } = await mountPanel(
       panelRoutes({
         "GET /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
-        "PATCH /api/probe-settings": { status: 422, payload: { error: "interval_s must be at most 86400" } },
+        // Mocked so a build without the client check would let the request through and record it.
+        "PATCH /api/probe-settings": { payload: { interval_s: 3_600, timeout_ms: 5_000, gap_ms: 250 } },
       }),
     );
     await openSection(wrapper, "Probing");
 
-    const input = wrapper.element.querySelector("input[type=number]");
-    input.value = "99999";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const inputs = wrapper.element.querySelectorAll("input[type=number]");
+    inputs[0].value = "99999"; // past the 3600-second bound the API enforces
+    inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    // Refused locally with the API's wording; no request goes out and the typed value stays for correction.
+    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(0);
+    expect(document.body.textContent).toContain("interval_s must be at most 3600");
+    expect(Number(inputs[0].value)).toBe(99_999);
+
+    // The bound itself is valid: it reaches the server untouched.
+    inputs[0].value = "3600";
+    inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
     await flushPromises();
     await buttonByText(wrapper.element, "Save").click();
     await flushPromises();
 
-    expect(document.body.textContent).toContain("interval_s must be at most 86400");
-    expect(calls.find((call) => call.method === "PATCH").body.interval_s).toBe(99_999);
-    expect(Number(wrapper.element.querySelector("input[type=number]").value)).toBe(99_999);
+    const patch = calls.find((call) => call.method === "PATCH" && call.path === "/api/probe-settings");
+    expect(patch?.body.interval_s).toBe(3_600);
+  });
+
+  it("rejects a fractional or empty probe value instead of rounding or dropping it", async () => {
+    const { wrapper, calls } = await mountPanel(
+      panelRoutes({
+        "GET /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+        "PATCH /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+      }),
+    );
+    await openSection(wrapper, "Probing");
+
+    const inputs = wrapper.element.querySelectorAll("input[type=number]");
+    inputs[0].value = "45.5"; // not an integer: must be refused, never rounded to 45 or 46
+    inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
+    inputs[1].value = ""; // blank carries no value; the API would reject it as non-positive
+    inputs[1].dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(0);
+    expect(document.body.textContent).toContain("interval_s must be a positive integer of seconds");
+    expect(inputs[0].value).toBe("45.5");
+
+    // With the interval fixed, the blank timeout is refused in its own words.
+    inputs[0].value = "60";
+    inputs[0].dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    expect(calls.filter((call) => call.method === "PATCH")).toHaveLength(0);
+    expect(document.body.textContent).toContain("timeout_ms must be a positive integer of milliseconds");
+  });
+
+  it("states that saving re-arms the loop without waiting out the old delay", async () => {
+    const { wrapper } = await mountPanel(
+      panelRoutes({ "GET /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } } }),
+    );
+    await openSection(wrapper, "Probing");
+
+    expect(wrapper.text()).toContain("without waiting out the old delay");
   });
 
   it("clears the audit log only after confirmation", async () => {

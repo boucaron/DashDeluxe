@@ -210,14 +210,34 @@ watch(section, async (name) => {
   }
 });
 
-/** Saves the probe settings; the server validates and answers with the effective values. */
+// The probe field limits mirror server/api.js exactly (positive integer, this bound in the unit
+// each field is stored in), so a bad value is rejected here with the wording the API would answer.
+// Nothing is clamped or rounded on the way to the request: a value is either valid or refused.
+const PROBE_LIMITS = [
+  { name: "interval_s", max: 3_600, unit: "seconds" },
+  { name: "timeout_ms", max: 3_600_000, unit: "milliseconds" },
+  { name: "gap_ms", max: 3_600_000, unit: "milliseconds" },
+];
+
+/** The form's three fields as the numbers to save; throws with the API's wording for any value that
+ *  is not a positive integer within its bound, so an invalid save never reaches the server. */
+function probeValues() {
+  const values = {};
+  for (const limit of PROBE_LIMITS) {
+    const value = Number(probe.value[limit.name]);
+    if (!Number.isInteger(value) || value < 1) throw new Error(`${limit.name} must be a positive integer of ${limit.unit}`);
+    if (value > limit.max) throw new Error(`${limit.name} must be at most ${limit.max}`);
+    values[limit.name] = value;
+  }
+  return values;
+}
+
+/** Saves the probe settings after the same checks the API applies; the server validates and
+ *  answers with the effective values, which replace the form's. */
 function saveProbeSettings() {
   run(async () => {
-    probe.value = await api.updateProbeSettings({
-      interval_s: Number(probe.value.interval_s),
-      timeout_ms: Number(probe.value.timeout_ms),
-      gap_ms: Number(probe.value.gap_ms),
-    });
+    const values = probeValues();
+    probe.value = await api.updateProbeSettings(values);
   });
 }
 
@@ -398,7 +418,7 @@ function saveSettings() {
             <div class="col-12 col-md-4">
               <q-input v-model="probe.gap_ms" label="Gap between targets (ms)" type="number" dense filled min="1" />
             </div>
-            <div class="col-12 text-caption text-grey">Changes apply from the next pass; a pass already running finishes on the values it started with.</div>
+            <div class="col-12 text-caption text-grey">Saving re-arms a waiting loop immediately, so a new interval applies without waiting out the old delay. A pass already running finishes on the values it started with; saved values apply from the next pass.</div>
             <div class="col-12">
               <q-btn color="primary" label="Save" :loading="busy" @click="saveProbeSettings" />
             </div>
