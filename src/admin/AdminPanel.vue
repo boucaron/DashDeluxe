@@ -425,7 +425,9 @@ function saveSettings() {
       </template>
 
       <template v-if="section === 'log'">
-        <q-btn flat color="negative" icon="mdi-trash-can" label="Clear log" class="q-mb-md"
+        <!-- Solid negative, like the icon delete below: flat red text measured 2.92:1 on the night
+             surface, while white on #C10015 is 6.41:1 in both themes. -->
+        <q-btn color="negative" icon="mdi-trash-can" label="Clear log" class="q-mb-md"
           :disable="audit.length === 0" @click="clearLog" />
         <q-list bordered separator>
           <q-item v-for="entry in audit" :key="entry.id">

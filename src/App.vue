@@ -80,4 +80,13 @@ function tilesOf(tabId) {
    Tab text and the active indicator need nothing: .q-tab inherits colour and the indicator uses
    currentColor, so both follow body.body--dark's #fff once the strip is dark. */
 body.body--dark .bg-grey-2 { background-color: var(--q-dark) !important; }
+
+/* Quasar's text utilities are fixed the same way: .text-grey stays #9e9e9e in day mode, where it
+   measures 2.68:1 on white — below WCAG AA for normal text — on every secondary-text surface (tile
+   server lines, admin captions, the empty-tab banner). One named value keeps them all readable:
+   #666 by day (5.74:1 on white), and night unchanged at Quasar's own #9e9e9e (6.29:1+ on dark).
+   The body-prefixed selector outranks the !important utility, so no template carries a second class. */
+:root { --dd-secondary-text: #666; }
+body.body--dark { --dd-secondary-text: #9e9e9e; }
+body .text-grey { color: var(--dd-secondary-text) !important; }
 </style>

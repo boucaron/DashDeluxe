@@ -48,17 +48,20 @@ describe("TileCard", () => {
 
   it("colours and labels the badge per probe state", () => {
     const cases = [
-      [tile({ state: "up", status_code: 200, latency_ms: 12 }), "bg-positive", "200 12ms"],
+      [tile({ state: "up", status_code: 200, latency_ms: 12 }), "bg-positive", "text-black", "200 12ms"],
       // Answered, but slowly: its own colour so slowness never reads as healthy.
-      [tile({ state: "degraded", status_code: 200, latency_ms: 900 }), "bg-warning", "200 900ms"],
-      [tile({ state: "down", status_code: null, latency_ms: null }), "bg-negative", "down"],
-      [tile({ state: null, status_code: null, latency_ms: null }), "bg-grey", "unprobed"],
+      [tile({ state: "degraded", status_code: 200, latency_ms: 900 }), "bg-warning", "text-black", "200 900ms"],
+      [tile({ state: "down", status_code: null, latency_ms: null }), "bg-negative", "text-white", "down"],
+      [tile({ state: null, status_code: null, latency_ms: null }), "bg-grey", "text-black", "unprobed"],
     ];
 
-    for (const [probeTile, colourClass, label] of cases) {
+    for (const [probeTile, colourClass, textClass, label] of cases) {
       const wrapper = mountWithQuasar(TileCard, { props: { tile: probeTile } });
       const badge = wrapper.find(".q-badge");
       expect(badge.classes(), `badge for state ${String(probeTile.state)}`).toContain(colourClass);
+      // WCAG AA on the 12px badge text: white fails on the light fills (2.57/1.70/2.68:1), so only
+      // negative keeps white text; the others carry black (8.17/12.37/7.84:1).
+      expect(badge.classes(), `badge text for state ${String(probeTile.state)}`).toContain(textClass);
       expect(badge.text(), `badge label for state ${String(probeTile.state)}`).toBe(label);
     }
   });

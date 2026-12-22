@@ -1,7 +1,8 @@
 // Measured contrast for both themes, in Chrome, on the pages owners actually use: the dashboard and the
 // admin panel. Ratios come from computed colours (WCAG 2.1 luminance), so they reflect what is painted,
-// not what a stylesheet claims. This suite reports; it asserts that the samples that must be on screen are
-// there and prints every pair with its AA verdict, because changing contrast is a design decision.
+// not what a stylesheet claims. Every measured pair is asserted against WCAG AA for its size — 4.5:1 for
+// normal text, 3:1 for large text (≥24px, or ≥18.66px bold) — and the suite still prints every pair with
+// its verdict, so a regression shows up as both a failing assertion and a report line.
 //
 // Badge colours need tiles in each state, so this file also runs a tiny local HTTP target and lets the
 // probe loop classify tiles against it: reachable (green), slow past the tile's threshold (amber), and
@@ -26,13 +27,33 @@ const DASHBOARD_SAMPLES = {
   "badge unprobed": ".q-badge.bg-grey",
 };
 
-/** Admin panel text: headings, captions under each tile row, and the primary action button. */
+/** Admin panel text on the Tiles section (where the panel opens): headings, the caption under each tile
+ *  row, the section tabs, and the primary action button. */
 const ADMIN_SAMPLES = {
   "panel heading": ".text-h6",
   "tile url caption (12px)": ".text-caption.text-grey",
   "tab label": ".q-tab__content",
   "primary action": ".q-btn.bg-primary",
 };
+
+/** The Uploaded icons section: its intro line is the section's only body-length .text-grey text. */
+const ICON_SECTION_SAMPLES = { "icons intro (14px)": ".text-grey.q-mb-sm" };
+
+/** The Log section: an entry caption (the same 12px pair as the tile-url caption, on the page surface)
+ *  and the destructive action button. */
+const LOG_SECTION_SAMPLES = { "log entry caption (12px)": ".text-caption.text-grey", "destructive action": ".q-btn.bg-negative" };
+
+/** The dashboard with no tabs at all: the empty-tab banner is the page's only text. */
+const BANNER_SAMPLES = { "empty-tab banner": ".q-banner" };
+
+/** Names that must be on screen for the admin report, in both themes. */
+const ADMIN_REQUIRED = ["panel heading", "tile url caption (12px)", "tab label", "primary action", "icons intro (14px)", "log entry caption (12px)", "destructive action"];
+
+/** WCAG AA threshold for one measured entry: 3:1 for large text (≥24px, or ≥18.66px bold), else 4.5:1. */
+function aaThreshold(entry) {
+  const large = entry.fontSize >= 24 || (entry.fontSize >= 18.66 && entry.fontWeight >= 700);
+  return large ? 3 : 4.5;
+}
 
 /** A local HTTP target the probe loop can classify: fast answers, a slow one, and nothing at all. */
 function startProbeTarget() {
@@ -71,6 +92,27 @@ async function signIn(page, origin, password) {
   await page.waitForFunction(() => !document.querySelector(".login"), { timeout: 15_000 });
 }
 
+/** Clicks an admin section tab and lets its content load: q-tab renders a div, not a button. */
+async function openSection(page, label) {
+  await page.evaluate((text) => {
+    const tab = [...document.querySelectorAll(".q-tab")].find((entry) => entry.textContent.trim() === text);
+    if (!tab) throw new Error(`no admin section tab "${text}"`);
+    tab.click();
+  }, label);
+  await settle();
+}
+
+/** Measures the signed-in panel across the sections that carry captions and the destructive button:
+ *  Tiles first (where the panel opens), then Uploaded icons, then Log. */
+async function measureAdminSections(page) {
+  const entries = await measureColours(page, ADMIN_SAMPLES);
+  await openSection(page, "Uploaded icons");
+  entries.push(...(await measureColours(page, ICON_SECTION_SAMPLES)));
+  await openSection(page, "Log");
+  entries.push(...(await measureColours(page, LOG_SECTION_SAMPLES)));
+  return entries;
+}
+
 /** Flips the theme through whatever toggle this page renders, then lets Chrome finish repainting. */
 async function flipTheme(page) {
   const label = await page.evaluate(() => [...document.querySelectorAll("button")].find((entry) => (entry.getAttribute("aria-label") ?? "").startsWith("Switch to"))?.getAttribute("aria-label"));
@@ -97,12 +139,17 @@ suite("measured contrast in both themes", () => {
     await app?.close();
   });
 
-  /** Prints one line per sample and returns the ones found; `required` names must be on screen. */
+  /** Prints one line per sample, asserts every measured pair meets WCAG AA for its size, and returns
+   *  the ones found; `required` names must be on screen. */
   function report(label, entries, required = []) {
     const found = entries.filter((entry) => entry.found);
     const missingNames = found.map((entry) => entry.name);
     for (const name of required) {
       expect(missingNames, `${label} is missing "${name}"`).toContain(name);
+    }
+    for (const entry of found) {
+      const ratio = contrast(parseColor(entry.color), parseColor(entry.background));
+      expect(ratio, `${label}: ${entry.name} — "${entry.text}" on ${entry.backgroundSource} is below AA`).toBeGreaterThanOrEqual(aaThreshold(entry));
     }
     process.stdout.write(`\n${label}\n${entries.map((entry) => formatMeasurement(entry)).join("\n")}\n`);
     return found;
@@ -114,10 +161,10 @@ suite("measured contrast in both themes", () => {
       // Day first: a light OS means this is what a fresh owner sees. Tiles seeded a moment ago are still
       // unprobed, so the grey badge is measured here; the states come later, once the loop has run.
       await page.goto(app.origin, { waitUntil: "networkidle0" });
-      report("dashboard - day", await measureColours(page, DASHBOARD_SAMPLES), ["tile label (15px)", "tile server line (12px)", "tab label", "toolbar title"]);
+      report("dashboard - day", await measureColours(page, DASHBOARD_SAMPLES), ["tile label (15px)", "tile server line (12px)", "tab label", "toolbar title", "badge unprobed"]);
 
       await signIn(page, app.origin, ownerPassword);
-      report("admin - day", await measureColours(page, ADMIN_SAMPLES), ["panel heading", "tile url caption (12px)", "tab label"]);
+      report("admin - day", await measureAdminSections(page), ADMIN_REQUIRED);
 
       // Give the loop tiles it can classify. The dashboard loads state once and does not poll, so the
       // states are waited for through the API and then read by reloading the page.
@@ -139,12 +186,20 @@ suite("measured contrast in both themes", () => {
       await page.goto(app.origin, { waitUntil: "networkidle0" });
       report("dashboard - day, tiles probed", await measureColours(page, DASHBOARD_SAMPLES), ["badge up", "badge degraded", "badge down"]);
 
+      // Night also measures the grey fill: put the interval back to the default first (so no pass is
+      // armed near the run), then add a tile that stays unprobed. The reload paints it.
+      const restored = await api(app.origin, "PATCH", "/api/probe-settings", { interval_s: 300 }, cookie);
+      expect(restored.status).toBe(200);
+      const nightTile = await api(app.origin, "POST", "/api/tiles", { tab_id: tabIds[0], label: "Night grey", url: "http://127.0.0.1:1/", icon: "mdi-server" }, cookie);
+      expect(nightTile.status).toBe(201);
+
       // Same pages at night. Flipping here stores the choice, so the panel opens dark too.
       await flipTheme(page);
-      report("dashboard - night", await measureColours(page, DASHBOARD_SAMPLES), ["badge up", "badge degraded", "badge down", "tile label (15px)", "tile server line (12px)"]);
+      await page.goto(app.origin, { waitUntil: "networkidle0" });
+      report("dashboard - night", await measureColours(page, DASHBOARD_SAMPLES), ["badge up", "badge degraded", "badge down", "badge unprobed", "tile label (15px)", "tile server line (12px)"]);
 
       await page.goto(`${app.origin}/panel`, { waitUntil: "networkidle0" }); // still signed in from the day pass
-      report("admin - night", await measureColours(page, ADMIN_SAMPLES), ["panel heading", "tile url caption (12px)", "tab label"]);
+      report("admin - night", await measureAdminSections(page), ADMIN_REQUIRED);
     } finally {
       await end.close();
     }
@@ -157,10 +212,28 @@ suite("measured contrast in both themes", () => {
       for (const entry of (await measureColours(page, DASHBOARD_SAMPLES)).filter((one) => one.found)) {
         const ratio = contrast(parseColor(entry.color), parseColor(entry.background));
         expect(Number.isFinite(ratio), `${entry.name} did not resolve to two colours`).toBe(true);
-        // Not an AA claim (the printed verdicts carry that): just proof the pair is measurable, so a
-        // broken sample cannot pass by measuring nothing.
-        expect(ratio, `${entry.name}: "${entry.text}" on ${entry.backgroundSource}`).toBeGreaterThan(1);
+        // AA for its size, not just "measurable": a pair that drifted below AA fails here instead of
+        // slipping through as a printed line.
+        expect(ratio, `${entry.name}: "${entry.text}" on ${entry.backgroundSource}`).toBeGreaterThanOrEqual(aaThreshold(entry));
       }
+    } finally {
+      await end.close();
+    }
+  });
+
+  it("measures the empty-tab banner in both themes", async () => {
+    const { browser: end, page } = await launchBrowser(app.origin, { scheme: "light" });
+    try {
+      // The banner is the dashboard's only text when no tabs exist. Runs last: deleting the tabs (their
+      // tiles included) leaves nothing for any later measurement to need.
+      for (const id of tabIds) {
+        const removed = await api(app.origin, "DELETE", `/api/tabs/${id}`, undefined, cookie);
+        expect(removed.status).toBe(200);
+      }
+      await page.goto(app.origin, { waitUntil: "networkidle0" });
+      report("dashboard - day, no tabs", await measureColours(page, BANNER_SAMPLES), ["empty-tab banner"]);
+      await flipTheme(page);
+      report("dashboard - night, no tabs", await measureColours(page, BANNER_SAMPLES), ["empty-tab banner"]);
     } finally {
       await end.close();
     }
