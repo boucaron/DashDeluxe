@@ -53,7 +53,13 @@ export async function startApiServer(db) {
   // handleApi re-arms the probe loop after a probe-settings save; this server runs no loop.
   const probes = { applySettings() {} };
   const server = http.createServer((req, res) => {
-    handleApi(req, res, db, probes).catch((error) => {
+    // handleApi takes the request URL the caller parsed, as server/index.js does. The parse sits
+    // inside the async wrapper so a target that cannot be parsed rejects into the same 500 path
+    // as any other handler failure, the way it did when handleApi parsed it itself.
+    void (async () => {
+      const url = new URL(req.url, "http://internal");
+      await handleApi(req, res, url, db, probes);
+    })().catch((error) => {
       console.error("api handler failed:", error);
       if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
       res.end("{}");

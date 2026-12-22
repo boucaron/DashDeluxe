@@ -67,18 +67,29 @@ async function signOut() {
   });
 }
 
-function newTab() {
-  const label = window.prompt("Tab name");
-  if (label) run(() => api.createTab(label.trim()));
-}
-
-function renameTab(tab) {
-  const label = window.prompt("Tab name", tab.label);
-  if (label) run(() => api.renameTab(tab.id, label.trim()));
-}
-
 function removeTab(tab) {
   if (window.confirm(`Delete "${tab.label}" and its tiles?`)) run(() => api.deleteTab(tab.id));
+}
+
+// Tab add/rename runs through one dialog instead of window.prompt, like the server dialog below:
+// it carries which tab is being renamed (null when adding) and the name being typed.
+const tabDialog = ref({ open: false, mode: "add", tab: null });
+const tabName = ref("");
+
+/** Opens the tab dialog to add a new tab, or to rename `tab` in rename mode. */
+function openTabDialog(mode, tab = null) {
+  tabDialog.value = { open: true, mode, tab };
+  tabName.value = mode === "rename" ? tab.label : "";
+}
+
+/** Saves the dialog through the same endpoints and trim rules the prompt flow used; a blank
+ *  name does nothing, like cancelling the prompt. */
+function saveTabDialog() {
+  const label = tabName.value.trim();
+  if (label === "") return;
+  const { mode, tab } = tabDialog.value;
+  tabDialog.value.open = false;
+  run(() => (mode === "add" ? api.createTab(label) : api.renameTab(tab.id, label)));
 }
 
 // Server add/rename runs through one dialog instead of window.prompt: it carries which server is
@@ -330,12 +341,12 @@ function saveSettings() {
                 @click="moveTab(tab, -1)" />
               <q-btn flat dense icon="mdi-arrow-down" :disable="index === (state?.tabs ?? []).length - 1"
                 @click="moveTab(tab, 1)" />
-              <q-btn flat dense icon="mdi-pencil" @click="renameTab(tab)" />
+              <q-btn flat dense icon="mdi-pencil" @click="openTabDialog('rename', tab)" />
               <q-btn flat dense icon="mdi-trash-can" @click="removeTab(tab)" />
             </q-item-section>
           </q-item>
         </q-list>
-        <q-btn flat icon="mdi-plus" label="Add tab" class="q-mb-lg" @click="newTab" />
+        <q-btn flat icon="mdi-plus" label="Add tab" class="q-mb-lg" @click="openTabDialog('add')" />
 
         <div class="text-subtitle1 q-mb-sm">Servers</div>
         <q-list bordered separator class="q-mb-md">
@@ -349,6 +360,24 @@ function saveSettings() {
         </q-list>
         <q-btn flat icon="mdi-plus" label="Add server" @click="openServerDialog('add')" />
       </template>
+
+      <!-- Tab add/rename: one dialog for both modes, replacing the window.prompt flow. -->
+      <q-dialog v-model="tabDialog.open">
+        <q-card flat bordered class="tab-dialog">
+          <q-card-section>
+            <div class="text-h6">{{ tabDialog.mode === "add" ? "Add tab" : "Rename tab" }}</div>
+          </q-card-section>
+          <q-separator />
+          <q-card-section>
+            <q-input v-model="tabName" label="Tab name" dense filled autofocus
+              @keyup.enter="saveTabDialog" />
+          </q-card-section>
+          <q-card-actions align="right">
+            <q-btn flat label="Cancel" v-close-popup />
+            <q-btn color="primary" label="Save" :disable="tabName.trim() === ''" @click="saveTabDialog" />
+          </q-card-actions>
+        </q-card>
+      </q-dialog>
 
       <!-- Server add/rename: one dialog for both modes, replacing the window.prompt flow. -->
       <q-dialog v-model="serverDialog.open">
@@ -467,7 +496,7 @@ function saveSettings() {
 <style scoped>
 .login { display: flex; justify-content: center; margin-top: 12vh; }
 .login-card { width: 380px; }
-.server-dialog { width: 340px; }
+.server-dialog, .tab-dialog { width: 340px; }
 .tile-row { display: flex; flex-wrap: wrap; gap: 12px; }
 .mini { width: 300px; }
 .mini-icon { font-size: 28px; height: 28px; width: 28px; object-fit: contain; }

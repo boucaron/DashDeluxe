@@ -1,6 +1,6 @@
-// AdminPanel.vue: lists render from the state prop, server add/rename runs through the dialog
-// (never window.prompt), and clearing the audit log asks for confirmation before calling the API.
-// fetch is mocked with fixed payloads; no live server.
+// AdminPanel.vue: lists render from the state prop, tab and server add/rename run through the
+// dialogs (never window.prompt), and clearing the audit log asks for confirmation before calling
+// the API. fetch is mocked with fixed payloads; no live server.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises } from "@vue/test-utils";
@@ -168,6 +168,67 @@ describe("AdminPanel", () => {
     await flushPromises();
 
     expect(calls.some((call) => call.method === "PATCH" && call.path === "/api/servers/2" && call.body.name === "pve")).toBe(true);
+  });
+
+  it("adds a tab through the dialog without window.prompt", async () => {
+    const { wrapper, events, calls } = await mountPanel(
+      panelRoutes({ "POST /api/tabs": { payload: { id: 3, rank: 2 } } }),
+    );
+    await openSection(wrapper, "Tabs and servers");
+
+    await buttonByText(wrapper.element, "Add tab").click();
+    await flushPromises();
+
+    // The dialog is teleported to body; the prompt stub in beforeEach would have thrown if it were used.
+    const dialog = document.querySelector(".tab-dialog");
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain("Add tab");
+
+    // Empty input does not submit: Save stays disabled, and clicking it sends nothing.
+    expect(buttonByText(dialog, "Save").disabled).toBe(true);
+    buttonByText(dialog, "Save").click();
+    await flushPromises();
+    expect(calls.some((call) => call.method === "POST" && call.path === "/api/tabs")).toBe(false);
+
+    const nameInput = dialog.querySelector("input");
+    nameInput.value = "  Games  ";
+    nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+
+    expect(buttonByText(dialog, "Save").disabled).toBe(false);
+    await buttonByText(dialog, "Save").click();
+    await flushPromises();
+
+    // The typed name reaches the API trimmed, as the prompt flow trimmed it.
+    expect(calls.some((call) => call.method === "POST" && call.path === "/api/tabs" && call.body.label === "Games")).toBe(true);
+    expect(events).toHaveLength(1);
+  });
+
+  it("renames a tab through the same dialog, prefilled with its current name", async () => {
+    const { wrapper, calls } = await mountPanel(
+      panelRoutes({ "PATCH /api/tabs/2": { payload: { ok: true } } }),
+    );
+    await openSection(wrapper, "Tabs and servers");
+
+    // Tab rows carry up/down arrows, then pencil (rename) then trash; pick the pencil on "Media".
+    const tabList = wrapper.findAll(".q-list")[0];
+    const row = tabList.findAll(".q-item").find((item) => item.text().includes("Media"));
+    expect(row).toBeDefined();
+    await row.findAll("button")[2].trigger("click");
+    await flushPromises();
+
+    const dialog = document.querySelector(".tab-dialog");
+    expect(dialog.textContent).toContain("Rename tab");
+    const nameInput = dialog.querySelector("input");
+    expect(nameInput.value).toBe("Media");
+
+    nameInput.value = "Streaming";
+    nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+    await flushPromises();
+    await buttonByText(dialog, "Save").click();
+    await flushPromises();
+
+    expect(calls.some((call) => call.method === "PATCH" && call.path === "/api/tabs/2" && call.body.label === "Streaming")).toBe(true);
   });
 
   it("lists uploaded icons with their type, size and how many tiles use them", async () => {

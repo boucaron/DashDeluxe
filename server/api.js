@@ -57,9 +57,9 @@ const ROUTES = [
   { method: "DELETE", path: "/api/icons/:id", auth: true, handler: deleteIcon },
 ];
 
-/** Dispatches one API request. Returns true when the path was an API route. */
-export async function handleApi(req, res, db, probes) {
-  const url = new URL(req.url, "http://internal");
+/** Dispatches one API request. `url` is the request URL the caller already parsed (the entry
+ *  point parses req.url once per request); returns true when the path was an API route. */
+export async function handleApi(req, res, url, db, probes) {
   if (!url.pathname.startsWith("/api/")) return false;
 
   const match = findRoute(req.method, url.pathname);
@@ -680,6 +680,25 @@ function deleteIcon({ db, res, url, params }) {
     console.error(`icon file orphaned after delete: ${filePath}`, error);
   }
   sendJson(res, 200, { ok: true, reassigned_tiles: reassigned });
+}
+
+/** Deletes files in the uploads folder that no icon_assets row references: a crash between
+ *  writing an uploaded icon and committing its row leaves one behind, and no other code path
+ *  removes it. Runs once at startup — after open() has migrated the database and before the
+ *  server listens — so no upload of this process can be in flight. Each removal is logged with
+ *  the file's path, like the delete path's orphan log. */
+export function sweepOrphanUploads(db) {
+  const referenced = new Set(db.prepare("SELECT filename FROM icon_assets").all().map((row) => row.filename));
+  for (const name of fs.readdirSync(uploadsDir)) {
+    if (referenced.has(name)) continue;
+    const filePath = path.join(uploadsDir, name);
+    try {
+      fs.rmSync(filePath);
+      console.log(`icon file orphaned at startup, removed: ${filePath}`);
+    } catch (error) {
+      console.error(`icon file orphaned at startup, removal failed: ${filePath}`, error);
+    }
+  }
 }
 
 // --- helpers ---

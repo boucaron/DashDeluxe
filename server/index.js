@@ -4,7 +4,7 @@ import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { handleApi } from "./api.js";
+import { handleApi, sweepOrphanUploads } from "./api.js";
 import { purgeExpiredSessions } from "./auth.js";
 import { open, uploadsDir } from "./db.js";
 import { HttpError, SECURITY_HEADERS, sendJson } from "./http.js";
@@ -39,12 +39,16 @@ const db = open();
 // Expired rows accumulate between logins (the only other purges run on login or on a session
 // lookup); one pass here removes whatever a previous run left behind.
 purgeExpiredSessions(db);
+// A crash between writing an uploaded icon and committing its row leaves a file no icon_assets
+// row references; this pass removes whatever a previous run left behind. It runs after open()
+// (migrations included) and before the server listens, so no upload can be in flight.
+sweepOrphanUploads(db);
 const probes = startProbes(db);
 
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
-    if (await handleApi(req, res, db, probes)) return;
+    if (await handleApi(req, res, url, db, probes)) return;
     if (url.pathname.startsWith("/icons/")) {
       serveIcon(res, url.pathname, req.method);
       return;
