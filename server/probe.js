@@ -1,13 +1,7 @@
 // Background status probes: one HTTP check per tile, written into tile_status.
 
 import { getSetting } from "./store.js";
-
-// Defaults for the setting keys that have never been written, so an existing database keeps
-// running unchanged until the owner edits the values in the admin panel. degraded_ms is not a
-// setting key: it lives per tile on tiles.degraded_ms, and NULL there means this default. The
-// interval between passes is stored in seconds (probe_interval_s, default 300 ≈ five minutes);
-// timeout and gap stay in milliseconds because they are sub-second-scale values.
-export const PROBE_DEFAULTS = { interval_s: 300, timeout_ms: 5_000, gap_ms: 250, degraded_ms: 400 };
+import { PROBE_DEFAULTS } from "../shared/probe-limits.js";
 
 /** The loop's tunables as they will run: stored settings win, defaults fill keys never written. */
 export function probeSettings(db) {

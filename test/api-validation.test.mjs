@@ -224,12 +224,14 @@ describe("api validation", () => {
   it("rejects over-long strings on every capped field", async () => {
     const longName = "x".repeat(101);
     const longUrl = `https://example.invalid/${"y".repeat(2000)}`;
+    const longPath = `/${"z".repeat(200)}`;
     const cases = [
       ["POST", "/api/tabs", { label: longName }, /label must be at most 100 characters/],
       ["POST", "/api/tiles", { tab_id: 1, label: longName, url: "http://127.0.0.1:9/", icon: "mdi-server" }, /label must be at most 100 characters/],
       ["POST", "/api/tiles", { tab_id: 1, label: "Tile", url: longUrl, icon: "mdi-server" }, /url must be at most 2000 characters/],
       ["POST", "/api/servers", { name: longName }, /name must be at most 100 characters/],
       ["PATCH", "/api/settings", { app_name: longName }, /app_name must be at most 100 characters/],
+      ["PATCH", "/api/settings", { admin_path: longPath }, /admin_path must be at most 200 characters/],
     ];
     for (const [method, path, body, pattern] of cases) {
       const response = await request(api.base, method, path, { body, cookie });

@@ -35,7 +35,8 @@ target with `DASHDELUXE_API`, default `http://127.0.0.1:4173`).
 
 - The admin panel lives at a configurable path (`admin_path` in settings), published on
   `GET /api/state`. Migration 001 seeds `/panel`, which is what this instance serves; change it under
-  Settings -> Admin panel path (it must start with `/` and carry no whitespace, query or fragment).
+  Settings -> Admin panel path (it must start with `/`, carry no whitespace, query or fragment, and
+  contain only letters, digits, `-`, `_` or `/`, up to 200 characters).
   The path avoids accidental discovery, not access: every mutating API route requires an owner session
   regardless of path.
 - No password is seeded. On the first visit to the admin path the panel offers "Create the owner
@@ -80,7 +81,9 @@ Everything under `/api` answers JSON; errors are `{"error": "..."}` with the mat
 Outside `/api`: `GET /icons/<filename>` serves uploaded images (extensions `.png`, `.jpg`, `.jpeg`,
 `.webp`; anything else 404), and every other `GET`/`HEAD` path is served from `web/dist`, falling back
 to `index.html` for client routes; other methods on those paths get 405. JSON request bodies are capped
-at 1 MiB, uploads at 512 KiB. Unknown `/api` routes answer 404 with `{"error": "unknown API route"}`.
+at 1 MiB, uploads at 512 KiB; stored strings are capped too — labels, server names and the app name at
+100 characters, tile URLs at 2000, the admin path and the owner password at 200 each. Unknown `/api`
+routes answer 404 with `{"error": "unknown API route"}`.
 
 ## Data layout
 

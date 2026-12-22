@@ -8,6 +8,7 @@ import { uploadsDir } from "./db.js";
 import { createSession, destroySession, hashPassword, loginThrottled, clearLoginAttempts, purgeExpiredSessions, sessionFor, verifyPassword } from "./auth.js";
 import { getSetting, needsSetup, record, setSetting } from "./store.js";
 import { probeSettings } from "./probe.js";
+import { PROBE_INTERVAL_MAX_S, PROBE_SETTING_FIELDS, PROBE_SETTING_MAX_MS } from "../shared/probe-limits.js";
 import { ALL_ICON_NAMES } from "../icons.generated.js";
 
 const UPLOAD_LIMIT = 524288; // matches icon_assets.byte_size CHECK
@@ -170,7 +171,7 @@ async function setup({ db, req, res }) {
   }
   if (!needsSetup(db)) throw new HttpError(409, "owner already exists");
   const body = await readJson(req);
-  const password = requireString(body, "password");
+  const password = requireString(body, "password", PASSWORD_MAX);
   if (password.length < 10) throw new HttpError(400, "password must be at least 10 characters");
 
   // Hash before the transaction opens: scrypt is async (~100ms) and the connection is shared by
@@ -204,7 +205,7 @@ async function login({ db, req, res }) {
   if (!row) throw new HttpError(409, "setup required");
 
   const body = await readJson(req);
-  if (!(await verifyPassword(requireString(body, "password"), row.password_hash))) {
+  if (!(await verifyPassword(requireString(body, "password", PASSWORD_MAX), row.password_hash))) {
     throw new HttpError(401, "invalid password");
   }
 
@@ -249,18 +250,6 @@ function clearAudit({ db, res }) {
 }
 
 // --- probe settings ---
-
-// One hour: keeps a fat-fingered value from turning the loop into a hammer or a multi-year sleep.
-const PROBE_SETTING_MAX_MS = 3_600_000;
-// The same one hour for the interval, in the seconds it is stored and validated in.
-const PROBE_INTERVAL_MAX_S = 3_600;
-// API field -> settings key, with the unit each is stored in. The interval between passes is a
-// coarse cadence and speaks seconds end to end; timeout and gap stay milliseconds (sub-second).
-const PROBE_SETTING_FIELDS = [
-  { name: "interval_s", settingKey: "probe_interval_s", max: PROBE_INTERVAL_MAX_S, unit: "seconds" },
-  { name: "timeout_ms", settingKey: "probe_timeout_ms", max: PROBE_SETTING_MAX_MS, unit: "milliseconds" },
-  { name: "gap_ms", settingKey: "probe_gap_ms", max: PROBE_SETTING_MAX_MS, unit: "milliseconds" },
-];
 
 /** Returns the effective probe settings, defaults filled in for keys never written. */
 function getProbeSettings({ db, res }) {
@@ -307,7 +296,7 @@ async function updateSettings({ db, req, res }) {
   const body = await readJson(req);
   const changes = [];
   if (body.app_name !== undefined) changes.push(["app_name", requireString(body, "app_name", LABEL_MAX)]);
-  if (body.admin_path !== undefined) changes.push(["admin_path", checkAdminPath(requireString(body, "admin_path"))]);
+  if (body.admin_path !== undefined) changes.push(["admin_path", checkAdminPath(requireString(body, "admin_path", PATH_MAX))]);
   if (changes.length === 0) throw new HttpError(400, "nothing to update");
 
   db.exec("BEGIN IMMEDIATE");
@@ -721,10 +710,15 @@ export function sweepOrphanUploads(db) {
 // --- helpers ---
 
 // Length caps for the user-supplied strings that later render in the dashboard: labels, names
-// and the app name are short text; a tile url gets browser URL territory. Icon names need no cap:
+// and the app name are short text; a tile url gets browser URL territory; the admin panel path is
+// a short route segment. Passwords get a cap too: scrypt hashing cost scales with the password
+// length and the body limit is 1 MiB, so an uncapped password lets a request burn CPU on hashing
+// (setup stores it; login hashes it before any match is possible). Icon names need no cap:
 // they are whitelisted against the generated set.
 const LABEL_MAX = 100;
 const URL_MAX = 2000;
+const PATH_MAX = 200;
+const PASSWORD_MAX = 200;
 
 function requireString(body, field, max) {
   const value = body?.[field];

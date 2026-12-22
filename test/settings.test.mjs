@@ -41,6 +41,7 @@ describe("app settings", () => {
       ["//evil.com", /protocol-relative/],        // would render as an off-site href
       ["/café", /letters, digits/],              // non-ASCII: the browser percent-encodes it in pathname, so the SPA could never match it
       ["/pan%el", /letters, digits/],            // a raw % is not a valid path character either
+      ["/" + "a".repeat(200), /admin_path must be at most 200 characters/], // 201 chars: valid path characters, but over the length cap
       [42, /required/],                          // not a string
     ];
     for (const [adminPath, pattern] of invalid) {

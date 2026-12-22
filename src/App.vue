@@ -1,12 +1,16 @@
 <script setup>
 // Root component: loads state, shows the tab bar and tile grid, or the admin panel at its path.
 
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from "vue";
 import { useQuasar } from "quasar";
 import TileCard from "./components/TileCard.vue";
-import AdminPanel from "./admin/AdminPanel.vue";
 import { toggleTheme } from "./theme.js";
 import * as api from "./api.js";
+
+// The admin panel is the only consumer of the 173 KB generated icon list (icon-picker.js), so it
+// is loaded as its own chunk on first render of the admin view instead of shipping to every
+// dashboard visitor. Dynamic imports of same-origin chunks are allowed by the strict CSP.
+const AdminPanel = defineAsyncComponent(() => import("./admin/AdminPanel.vue"));
 
 const notify = useQuasar();
 const state = ref(null);
@@ -33,7 +37,7 @@ function normalizedPathname() {
 // same way, so visiting /panel/ opens the panel like /panel does.
 const isAdmin = computed(() => normalizedPathname() === (state.value?.admin_path ?? "/panel"));
 
-// The probe loop re-checks tile statuses every probe_interval_s (default 300 s, server/probe.js), so
+// The probe loop re-checks tile statuses every probe_interval_s (default 300 s, shared/probe-limits.js), so
 // polling every 60 s while the tab is visible catches a fresh pass without asking the server more
 // often than the data can change: at most one probe pass is missed between two polls.
 const POLL_INTERVAL_MS = 60_000;

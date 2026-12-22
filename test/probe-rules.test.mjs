@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { after, before, describe, it } from "node:test";
 import { once } from "node:events";
-import { PROBE_DEFAULTS, startProbes } from "../server/probe.js";
+import { PROBE_DEFAULTS } from "../shared/probe-limits.js";
+import { startProbes } from "../server/probe.js";
 import { cleanupDataDir, openDb } from "./support/harness.mjs";
 
 let db;

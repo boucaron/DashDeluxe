@@ -34,6 +34,12 @@ describe("App", () => {
     Object.defineProperty(window, "location", { value: { ...originalLocation, pathname }, configurable: true, writable: true });
   }
 
+  // AdminPanel is an async component, so its chunk resolves through Vitest's module runner over
+  // real I/O: dozens of microtask flushes are not enough, so flush until the panel's text renders.
+  async function flushAdminPanel(wrapper, text) {
+    for (let i = 0; i < 1000 && !wrapper.text().includes(text); i += 1) await flushPromises();
+  }
+
   it("renders the dashboard with the tab bar and the active tab's tiles", async () => {
     mockFetch(dashboardRoutes());
     const wrapper = mountWithQuasar(App);
@@ -66,6 +72,7 @@ describe("App", () => {
     mockFetch(dashboardRoutes());
     const wrapper = mountWithQuasar(App);
     await flushPromises();
+    await flushAdminPanel(wrapper, "Add tile");
 
     // The dashboard header is hidden at the admin path; the panel's own UI renders instead.
     expect(wrapper.text()).toContain("Admin");
@@ -79,6 +86,7 @@ describe("App", () => {
     mockFetch(dashboardRoutes());
     const wrapper = mountWithQuasar(App);
     await flushPromises();
+    await flushAdminPanel(wrapper, "Add tile");
 
     // The pathname is stripped of trailing slashes before the comparison, so /panel/ matches.
     expect(wrapper.text()).toContain("Add tile");
@@ -96,6 +104,7 @@ describe("App", () => {
     });
     const wrapper = mountWithQuasar(App);
     await flushPromises();
+    await flushAdminPanel(wrapper, "Add tile");
 
     expect(wrapper.text()).toContain("Add tile");
     expect(wrapper.find(".q-header").exists()).toBe(false);

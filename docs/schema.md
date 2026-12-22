@@ -244,17 +244,19 @@ Every setting is a row in `settings`. Writers validate before storing; readers f
 
 | Key | Default | Written by | Bounds / validation |
 | --- | --- | --- | --- |
-| `app_name` | seeded `DashDeluxe` | `PATCH /api/settings` | non-empty string |
-| `admin_path` | seeded `/panel` | `PATCH /api/settings` | starts with `/`, not only slashes (`/` is refused), no whitespace, no `?` or `#`; trailing slashes are stripped on save (the SPA compares `window.location.pathname`, stripped the same way, to it) |
+| `app_name` | seeded `DashDeluxe` | `PATCH /api/settings` | non-empty string, at most 100 characters (`LABEL_MAX`) |
+| `admin_path` | seeded `/panel` | `PATCH /api/settings` | starts with `/`, not only slashes (`/` is refused), not protocol-relative (`//host` is refused), no whitespace, no `?` or `#`, and only letters, digits, `-`, `_` or `/` (browsers percent-encode anything else in `location.pathname`, so the SPA could never match it), at most 200 characters (`PATH_MAX`); trailing slashes are stripped on save (the SPA compares `window.location.pathname`, stripped the same way, to it) |
 | `probe_interval_s` | 300 (about five minutes), never seeded | `PATCH /api/probe-settings`, field `interval_s` | integer 1..3600, seconds |
 | `probe_timeout_ms` | 5000, never seeded | `PATCH /api/probe-settings`, field `timeout_ms` | integer 1..3600000, milliseconds |
 | `probe_gap_ms` | 250, never seeded | `PATCH /api/probe-settings`, field `gap_ms` | integer 1..3600000, milliseconds |
 
 Per-tile thresholds are not settings keys: `tiles.degraded_ms` is NULL (= inherit the 400 ms default, `PROBE_DEFAULTS.degraded_ms` in `server/probe.js`) or an integer 1..3600000 — checked by the API's `checkDegradedMs` and, since migration 005, by the column's own CHECK.
 
+The API caps the length of every user-supplied string before storing it, so an over-long value is a 400 rather than a surprise rendered in the dashboard: tab and tile labels and server names at 100 characters (`LABEL_MAX`), tile URLs at 2000 (`URL_MAX`), the admin path at 200 (`PATH_MAX`), and the owner password at 200 (`PASSWORD_MAX`, see Auth). Icon names need no cap: they are whitelisted against the generated set.
+
 ## Auth
 
-**Password: scrypt with a per-password salt.** Node's standard library provides `crypto.scrypt` natively; Argon2id would need a native or WASM dependency for one credential on a LAN tool. Scrypt at N=2^14, r=8, p=1 with 32-byte output is adequate against offline attack given rate-limited logins.
+**Password: scrypt with a per-password salt.** Node's standard library provides `crypto.scrypt` natively; Argon2id would need a native or WASM dependency for one credential on a LAN tool. Scrypt at N=2^14, r=8, p=1 with 32-byte output is adequate against offline attack given rate-limited logins. The password is at least 10 characters (enforced at setup) and at most 200 (`PASSWORD_MAX`): scrypt's cost scales with the password length, so with a 1 MiB body limit an uncapped password would let a single request burn CPU on hashing — login hashes the presented password before any match is possible.
 
 Storage is one self-describing string in `admin_auth.password_hash`: `scrypt:16384:8:1:<hex salt>:<hex 32-byte key>`. Parameters travel with the hash, so old rows stay parseable if parameters are ever upgraded; v1 has no rehash-on-login path — a stored hash keeps its original parameters.
 

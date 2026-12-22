@@ -8,6 +8,7 @@ import TileForm from "./TileForm.vue";
 import { createIconPicker } from "./icon-picker.js";
 import { toggleTheme } from "../theme.js";
 import * as api from "../api.js";
+import { PROBE_DEFAULTS, PROBE_SETTING_FIELDS } from "../../shared/probe-limits.js";
 
 const props = defineProps({ state: { type: Object, default: null } });
 const emit = defineEmits(["changed"]);
@@ -212,7 +213,8 @@ function moveTab(tab, delta) {
   run(() => api.setTabRank(tab.id, index + delta));
 }
 
-const probe = ref({ interval_s: 300, timeout_ms: 5_000, gap_ms: 250 });
+// Initial form values; the server's effective settings replace them the moment the section loads.
+const probe = ref({ interval_s: PROBE_DEFAULTS.interval_s, timeout_ms: PROBE_DEFAULTS.timeout_ms, gap_ms: PROBE_DEFAULTS.gap_ms });
 // App name and admin panel path, filled from state when the Settings tab opens.
 const settings = ref({ app_name: "", admin_path: "" });
 
@@ -229,24 +231,19 @@ watch(section, async (name) => {
   }
 });
 
-// The probe field limits mirror server/api.js exactly (positive integer, this bound in the unit
-// each field is stored in), so a bad value is rejected here with the wording the API would answer.
+// The field bounds and units come from shared/probe-limits.js, the same table the API validates
+// against, so a bad value is refused here with the wording the API would answer.
 // Nothing is clamped or rounded on the way to the request: a value is either valid or refused.
-const PROBE_LIMITS = [
-  { name: "interval_s", max: 3_600, unit: "seconds" },
-  { name: "timeout_ms", max: 3_600_000, unit: "milliseconds" },
-  { name: "gap_ms", max: 3_600_000, unit: "milliseconds" },
-];
 
 /** The form's three fields as the numbers to save; throws with the API's wording for any value that
  *  is not a positive integer within its bound, so an invalid save never reaches the server. */
 function probeValues() {
   const values = {};
-  for (const limit of PROBE_LIMITS) {
-    const value = Number(probe.value[limit.name]);
-    if (!Number.isInteger(value) || value < 1) throw new Error(`${limit.name} must be a positive integer of ${limit.unit}`);
-    if (value > limit.max) throw new Error(`${limit.name} must be at most ${limit.max}`);
-    values[limit.name] = value;
+  for (const field of PROBE_SETTING_FIELDS) {
+    const value = Number(probe.value[field.name]);
+    if (!Number.isInteger(value) || value < 1) throw new Error(`${field.name} must be a positive integer of ${field.unit}`);
+    if (value > field.max) throw new Error(`${field.name} must be at most ${field.max}`);
+    values[field.name] = value;
   }
   return values;
 }
@@ -447,7 +444,7 @@ function saveSettings() {
         <q-card flat bordered class="q-mb-md">
           <q-card-section class="row q-col-gutter-md">
             <div class="col-12 col-md-4">
-              <q-input v-model="probe.interval_s" label="Interval between passes (seconds)" type="number" dense filled min="1" hint="Default 300 (about 5 minutes)" />
+              <q-input v-model="probe.interval_s" label="Interval between passes (seconds)" type="number" dense filled min="1" :hint="`Default ${PROBE_DEFAULTS.interval_s} (about 5 minutes)`" />
             </div>
             <div class="col-12 col-md-4">
               <q-input v-model="probe.timeout_ms" label="Per-target timeout (ms)" type="number" dense filled min="1" />

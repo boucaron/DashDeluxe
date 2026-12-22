@@ -69,6 +69,18 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// listen() failures (port already in use, a HOST that cannot be bound) surface as an 'error'
+// event on the server; without a listener Node prints a raw stack trace and exits non-zero.
+// This completes parsePort's promise: every startup binding failure gets a one-line stderr
+// message instead. The server's 'error' events are listen/connection-level only — request
+// failures are handled by the try/catch in the handler above — so this never fires per-request.
+server.on("error", (error) => {
+  if (error.code === "EADDRINUSE") console.error(`port ${PORT} is already in use`);
+  else if (error.code === "EACCES") console.error(`permission denied for port ${PORT}`);
+  else console.error(error.message ?? error.code);
+  process.exit(1);
+});
+
 server.listen(PORT, HOST, () => {
   // PORT may be 0, which asks the OS for an ephemeral port, so report the bound port.
   console.log(`DashDeluxe listening on http://${HOST}:${server.address().port}`);

@@ -35,6 +35,7 @@ before(async () => {
   copyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "dashdeluxe-static-"));
   // Only relative imports and node: builtins are involved, so these files are the whole app.
   fs.cpSync(path.join(repoRoot, "server"), path.join(copyRoot, "server"), { recursive: true });
+  fs.cpSync(path.join(repoRoot, "shared"), path.join(copyRoot, "shared"), { recursive: true });
   fs.cpSync(path.join(repoRoot, "db"), path.join(copyRoot, "db"), { recursive: true });
   fs.copyFileSync(path.join(repoRoot, "icons.generated.js"), path.join(copyRoot, "icons.generated.js"));
   fs.mkdirSync(path.join(copyRoot, "web", "dist"), { recursive: true });
