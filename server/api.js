@@ -82,9 +82,13 @@ export async function handleApi(req, res, url, db, probes) {
       sendJson(res, error.status, { error: error.message });
       return true;
     }
-    // Constraint violations from SQLite are expected input problems, not crashes.
-    if (String(error.errstr ?? "").startsWith("CONSTRAINT")) {
-      sendJson(res, 400, { error: `invalid value: ${error.errstr}` });
+    // Constraint violations from SQLite are expected input problems, not crashes. node:sqlite
+    // throws errors whose errcode is the SQLite result code: the low byte is the primary code,
+    // and SQLITE_CONSTRAINT (19) covers UNIQUE (2067), PRIMARY KEY (1555), NOT NULL (275),
+    // CHECK (2579) and friends. errstr is always the generic "constraint failed"; the specific
+    // text (which column collided) is in error.message.
+    if (typeof error.errcode === "number" && (error.errcode & 0xff) === 19) {
+      sendJson(res, 400, { error: error.message });
       return true;
     }
     console.error("api error:", error);
@@ -169,11 +173,17 @@ async function setup({ db, req, res }) {
   const password = requireString(body, "password");
   if (password.length < 10) throw new HttpError(400, "password must be at least 10 characters");
 
+  // Hash before the transaction opens: scrypt is async (~100ms) and the connection is shared by
+  // every request in the process, so a transaction held across that await would make any
+  // concurrent write fail with "cannot start a transaction within a transaction". Only
+  // synchronous statements (INSERT, record, createSession) run inside BEGIN/COMMIT.
+  const passwordHash = await hashPassword(password);
+
   db.exec("BEGIN IMMEDIATE");
   let token;
   try {
     db.prepare("INSERT INTO admin_auth (id, password_hash, updated_at) VALUES (1, ?, ?)")
-      .run(await hashPassword(password), Date.now());
+      .run(passwordHash, Date.now());
     record(db, "auth.setup", "admin_auth", 1, null);
     token = createSession(db);
     db.exec("COMMIT");

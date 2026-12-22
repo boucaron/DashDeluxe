@@ -1,7 +1,9 @@
 // TileForm.vue: what the save submits — the explicit "No server" option sends null, a blank
 // threshold inherits the default (null), a numeric threshold sends its number — plus the success
-// and API-error behaviour of the Save button, and that the icon select gets the picker's options and
-// its filter callback. fetch is mocked; no live server.
+// and API-error behaviour of the Save button, that the icon select gets the picker's options and
+// its filter callback, and that a dashboard with zero tabs disables Save with a hint instead of
+// letting the server's "tab_id must be a positive integer" become a dead end.
+// fetch is mocked; no live server.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushPromises } from "@vue/test-utils";
@@ -288,6 +290,37 @@ describe("TileForm", () => {
     // The toggle only re-points the form: the uploaded image stays on the server for the icon
     // list to delete explicitly, so no DELETE reaches the API from the form.
     expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+  });
+
+  it("disables Save with a hint when there are no tabs, and a click sends nothing", async () => {
+    const { calls } = mockFetch(NEW_TILE_ROUTES());
+    const wrapper = mountWithQuasar(TileForm, { props: { tabs: [], servers: STATE.servers } });
+
+    // The dead end is gone before the server can answer it: Save is disabled and the form says
+    // what unblocks it, pointing at the section that creates tabs.
+    expect(buttonByText(wrapper.element, "Save").disabled).toBe(true);
+    expect(wrapper.text()).toContain("Add a tab first");
+
+    // A disabled button does not dispatch its click, so no request can go out.
+    buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+    expect(calls).toHaveLength(0);
+    expect(wrapper.emitted("saved")).toBeUndefined();
+  });
+
+  it("saves as before once a tab exists", async () => {
+    const { calls } = mockFetch(NEW_TILE_ROUTES());
+    const wrapper = mountWithQuasar(TileForm, { props: { tabs: [STATE.tabs[0]], servers: STATE.servers } });
+
+    expect(buttonByText(wrapper.element, "Save").disabled).toBe(false);
+    expect(wrapper.text()).not.toContain("Add a tab first");
+
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ method: "POST", path: "/api/tiles", body: { tab_id: 1 } });
+    expect(wrapper.emitted("saved")).toHaveLength(1);
   });
 
   it("updates the existing tile through PATCH when editing", async () => {

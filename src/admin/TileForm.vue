@@ -30,6 +30,11 @@ const busy = ref(false);
 const { options: iconOptions, filter: filterIcons } = createIconPicker();
 
 const tabOptions = computed(() => props.tabs.map((tab) => ({ label: tab.label, value: tab.id })));
+// Zero tabs is a dead end the server only answers with "tab_id must be a positive integer", so the
+// form disables Save and says what unblocks it instead. Edit mode never reaches this: a tile lives
+// in a tab (tiles cascade-delete with their tab), so editing always has at least one tab.
+const noTabs = computed(() => props.tabs.length === 0);
+
 // The explicit none option submits null like the clear button did before, but states the choice.
 const serverOptions = computed(() => [
   ...props.servers.map((server) => ({ label: server.name, value: server.id })),
@@ -117,7 +122,8 @@ async function upload(file) {
         <q-input v-model="url" label="URL opened on click" dense filled type="url" />
       </div>
       <div class="col-12 col-md-4">
-        <q-select v-model="tabId" :options="tabOptions" emit-value map-options label="Tab" dense filled />
+        <q-select v-model="tabId" :options="tabOptions" emit-value map-options label="Tab" dense filled
+          :disable="noTabs" :hint="noTabs ? 'Add a tab first; tabs are created in the Tabs and servers section' : undefined" />
       </div>
       <div class="col-12 col-md-4">
         <q-select v-model="serverId" :options="serverOptions" emit-value map-options dense filled
@@ -158,7 +164,7 @@ async function upload(file) {
     <q-separator />
     <q-card-actions align="right">
       <q-btn flat label="Cancel" @click="emit('cancelled')" />
-      <q-btn color="primary" label="Save" :loading="busy" @click="save" />
+      <q-btn color="primary" label="Save" :loading="busy" :disable="noTabs" @click="save" />
     </q-card-actions>
   </q-card>
 </template>
