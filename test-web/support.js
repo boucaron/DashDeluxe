@@ -25,6 +25,8 @@ enableAutoUnmount(afterEach);
 export const STATE = {
   app_name: "Homelab",
   admin_path: "/panel",
+  // The probe switch the dashboard reads from this payload; true keeps the tiles' status badges.
+  probe_enabled: true,
   tabs: [
     { id: 1, label: "Infrastructure" },
     { id: 2, label: "Media" },

@@ -63,7 +63,7 @@ without one.
 
 | Method | Path | Auth | What it does |
 | --- | --- | --- | --- |
-| GET | `/api/state` | no | app name, admin path, `needs_setup`, tabs, servers and tiles with their probe state |
+| GET | `/api/state` | no | app name, admin path, `needs_setup`, `probe_enabled` (the loop's switch, so a dashboard visitor can tell whether tile statuses are current), tabs, servers and tiles with their probe state |
 | POST | `/api/setup` | no | creates the owner password (10–200 characters); 409 once an owner exists; signs in with the first session |
 | POST | `/api/login` | no | checks the password, throttled per address; 409 while no owner exists |
 | POST | `/api/logout` | no | destroys the presented session and clears the cookie |

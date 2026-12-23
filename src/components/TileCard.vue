@@ -1,8 +1,12 @@
-<!-- One clickable service: large icon, label, which server it belongs to, and its probe state. -->
+<!-- One clickable service: large icon, label, which server it belongs to, and its probe state
+     (the state only while probing runs). -->
 
 <script setup>
 const props = defineProps({
   tile: { type: Object, required: true },
+  // Whether the probe loop runs. Missing reads as enabled, the rule server/probe.js applies to a
+  // missing probe_enabled key: an install that never wrote the switch is probing.
+  probeEnabled: { type: Boolean, default: true },
 });
 
 function open() {
@@ -33,7 +37,9 @@ function badge(tile) {
       <div class="tile-label">{{ tile.label }}</div>
       <div v-if="tile.server_name" class="tile-server">{{ tile.server_name }}</div>
     </q-card-section>
-    <q-card-section class="tile-foot">
+    <!-- Paused probing means the row holds its last pass: no badge, so no status colour and no
+         status code or latency presented as a current result. The tile stays clickable. -->
+    <q-card-section v-if="probeEnabled" class="tile-foot">
       <q-badge :color="badge(tile).color" :text-color="badge(tile).textColor" :label="badge(tile).label" />
     </q-card-section>
   </q-card>

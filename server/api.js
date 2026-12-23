@@ -151,6 +151,10 @@ function getState({ db, res }) {
     // admin_path is published on purpose: it is a path choice, not a security control.
     admin_path: getSetting(db, "admin_path"),
     needs_setup: needsSetup(db),
+    // The probe switch travels here as well as on the auth-only probe-settings endpoint: the
+    // dashboard hides tile statuses while the loop is paused, and /api/state is what every visitor
+    // reads. It is a setting value, not probe data, so publishing it leaks nothing about targets.
+    probe_enabled: probeSettings(db).enabled,
     tabs,
     servers,
     tiles,

@@ -1,6 +1,7 @@
 // /api/state is public (no owner session): it must carry the tiles, tabs and servers the
-// dashboard renders, but not tile_status.detail — probe error text that can name internal
-// hosts. The status row itself stays readable via state, status_code, latency_ms, checked_at.
+// dashboard renders, the probe switch that tells it whether to show statuses at all, but not
+// tile_status.detail — probe error text that can name internal hosts. The status row itself stays
+// readable via state, status_code, latency_ms, checked_at.
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
@@ -38,6 +39,13 @@ describe("public /api/state", () => {
   it("answers without any session cookie", async () => {
     const response = await request(api.base, "GET", "/api/state");
     assert.equal(response.status, 200);
+  });
+
+  it("publishes the probe switch without a session", async () => {
+    // The dashboard reads the switch from the public payload: the probe-settings endpoint that
+    // also reports it needs an owner session, which a dashboard visitor does not have.
+    const response = await request(api.base, "GET", "/api/state");
+    assert.equal(response.json.probe_enabled, true, "a never-written probe_enabled key reads as enabled");
   });
 
   it("omits the probe detail while keeping the public status fields", async () => {

@@ -1,6 +1,7 @@
 // TileCard.vue: what a tile renders on its own — glyph versus uploaded image, the server label, the
-// probe badge per state (colour and text), and the click that opens the target URL. Previously only
-// reached through App's tile text; asserted here directly.
+// probe badge per state (colour and text), the badge's absence while probing is paused, and the
+// click that opens the target URL. Previously only reached through App's tile text; asserted here
+// directly.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TileCard from "../src/components/TileCard.vue";
@@ -56,7 +57,8 @@ describe("TileCard", () => {
     ];
 
     for (const [probeTile, colourClass, textClass, label] of cases) {
-      const wrapper = mountWithQuasar(TileCard, { props: { tile: probeTile } });
+      // probeEnabled: true, spelled out: these badges are exactly what a paused loop hides.
+      const wrapper = mountWithQuasar(TileCard, { props: { tile: probeTile, probeEnabled: true } });
       const badge = wrapper.find(".q-badge");
       expect(badge.classes(), `badge for state ${String(probeTile.state)}`).toContain(colourClass);
       // WCAG AA on the 12px badge text: white fails on the light fills (2.57/1.70/2.68:1), so only
@@ -64,6 +66,23 @@ describe("TileCard", () => {
       expect(badge.classes(), `badge text for state ${String(probeTile.state)}`).toContain(textClass);
       expect(badge.text(), `badge label for state ${String(probeTile.state)}`).toBe(label);
     }
+  });
+
+  it("renders no badge and no timing while probing is disabled", () => {
+    // Paused probing leaves tile_status at its last pass: showing that row would present a stale
+    // status code and latency as a current result, so the whole foot goes.
+    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
+    const wrapper = mountWithQuasar(TileCard, { props: { tile: tile(), probeEnabled: false } });
+
+    expect(wrapper.find(".q-badge").exists()).toBe(false);
+    // Nothing else on the card carries timing either: no milliseconds, no status code.
+    expect(wrapper.text()).not.toContain("ms");
+    expect(wrapper.text()).not.toContain("200");
+    // The tile keeps its label and icon, and still opens its target.
+    expect(wrapper.find(".tile-label").text()).toBe("Proxmox");
+    expect(wrapper.find(".tile-icon").classes()).toContain("mdi-server");
+    wrapper.trigger("click");
+    expect(opened).toHaveBeenCalledWith("https://proxmox.local/", "_blank", "noopener");
   });
 
   it("opens the target URL in a new tab with noopener", () => {

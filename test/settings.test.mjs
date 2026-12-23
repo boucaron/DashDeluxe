@@ -186,6 +186,18 @@ describe("probe settings", () => {
     assert.equal(enabled.json.enabled, true);
   });
 
+  it("publishes the enabled switch on /api/state, which is what a dashboard reader can see", async () => {
+    // The dashboard is a public reader: it learns the switch from /api/state, not from the
+    // auth-only probe-settings endpoint, and hides tile statuses while the loop is paused.
+    const on = await request(api.base, "PATCH", "/api/probe-settings", { body: { enabled: true }, cookie });
+    assert.equal(on.status, 200);
+    assert.equal((await request(api.base, "GET", "/api/state")).json.probe_enabled, true);
+
+    const off = await request(api.base, "PATCH", "/api/probe-settings", { body: { enabled: false }, cookie });
+    assert.equal(off.status, 200);
+    assert.equal((await request(api.base, "GET", "/api/state")).json.probe_enabled, false);
+  });
+
   it("refuses an empty update", async () => {
     const empty = await request(api.base, "PATCH", "/api/probe-settings", { body: {}, cookie });
     assert.equal(empty.status, 400);

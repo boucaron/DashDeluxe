@@ -114,7 +114,10 @@ function tilesOf(tabId) {
         </q-tabs>
 
         <div v-if="state.tabs.length" class="grid">
-          <TileCard v-for="tile in tilesOf(state.tabs[activeTab]?.id)" :key="tile.id" :tile="tile" />
+          <!-- The probe switch arrives with the tiles, from the same payload: while the loop is paused
+               the tiles render no status, so a paused dashboard cannot show a stale result. -->
+          <TileCard v-for="tile in tilesOf(state.tabs[activeTab]?.id)" :key="tile.id" :tile="tile"
+            :probe-enabled="state.probe_enabled" />
         </div>
         <q-banner v-else class="text-grey">No tabs yet. Open Admin to add one.</q-banner>
       </q-page>

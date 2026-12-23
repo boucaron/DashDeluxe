@@ -447,7 +447,7 @@ function saveSettings() {
           <q-card-section class="row q-col-gutter-md">
             <div class="col-12">
               <q-toggle v-model="probe.enabled" label="Probing enabled" />
-              <div class="text-caption text-grey">Disabling pauses all tile checks; the badges keep their last result until probing runs again.</div>
+              <div class="text-caption text-grey">Disabling pauses all tile checks; dashboard tiles show no status at all until probing runs again.</div>
             </div>
             <div class="col-12 col-md-4">
               <q-input v-model="probe.interval_s" label="Interval between passes (seconds)" type="number" dense filled min="1" :hint="`Default ${PROBE_DEFAULTS.interval_s} (about 5 minutes)`" />

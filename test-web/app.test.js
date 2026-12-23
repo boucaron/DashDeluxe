@@ -1,6 +1,6 @@
 // App.vue: dashboard vs admin view selection from the path, tab switching driven by state.tabs,
-// and the dark-mode toggle in the header. fetch is mocked with a fixed /api/state payload; no live
-// server is involved.
+// the probe switch reaching the tiles, and the dark-mode toggle in the header. fetch is mocked with
+// a fixed /api/state payload; no live server is involved.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises } from "@vue/test-utils";
@@ -65,6 +65,28 @@ describe("App", () => {
 
     expect(wrapper.text()).toContain("Jellyfin");
     expect(wrapper.text()).not.toContain("Proxmox");
+  });
+
+  it("passes the probe switch down, so paused probing hides the tiles' badges", async () => {
+    // Tab 0 holds two tiles, both with a status row: probing on means two badges.
+    mockFetch(dashboardRoutes());
+    const enabled = mountWithQuasar(App);
+    await flushPromises();
+    expect(enabled.findAll(".q-badge").length).toBe(2);
+
+    mockFetch({
+      "GET /api/state": { payload: { ...STATE, probe_enabled: false } },
+      "GET /api/session": { payload: { authenticated: true } },
+    });
+    const paused = mountWithQuasar(App);
+    await flushPromises();
+
+    // The tiles themselves still render — only the status foot is gone, and with it the status code
+    // and latency the badge would have shown.
+    expect(paused.text()).toContain("Proxmox");
+    expect(paused.text()).toContain("Router");
+    expect(paused.findAll(".q-badge").length).toBe(0);
+    expect(paused.text()).not.toContain("200 12ms");
   });
 
   it("shows the admin panel when the path matches admin_path", async () => {
