@@ -332,9 +332,9 @@ describe("AdminPanel", () => {
   it("loads probe settings when the section opens and saves them through PATCH", async () => {
     const { wrapper, calls } = await mountPanel(
       panelRoutes({
-        "GET /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+        "GET /api/probe-settings": { payload: { enabled: true, interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
         // The server answers with the values it kept, which differ from what was sent.
-        "PATCH /api/probe-settings": { payload: { interval_s: 45, timeout_ms: 3_000, gap_ms: 100 } },
+        "PATCH /api/probe-settings": { payload: { enabled: true, interval_s: 45, timeout_ms: 3_000, gap_ms: 100 } },
       }),
     );
     await openSection(wrapper, "Probing");
@@ -353,16 +353,43 @@ describe("AdminPanel", () => {
     await flushPromises();
 
     const patch = calls.find((call) => call.method === "PATCH" && call.path === "/api/probe-settings");
-    expect(patch.body).toEqual({ interval_s: 60, timeout_ms: 4_000, gap_ms: 250 }); // numbers, not strings
+    expect(patch.body).toEqual({ enabled: true, interval_s: 60, timeout_ms: 4_000, gap_ms: 250 }); // numbers, not strings
     expect(numbers()).toEqual([45, 3_000, 100]); // the answered values replace the form's
+  });
+
+  it("binds the enabled toggle to the probe settings and saves it in the PATCH body", async () => {
+    const { wrapper, calls } = await mountPanel(
+      panelRoutes({
+        "GET /api/probe-settings": { payload: { enabled: false, interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+        "PATCH /api/probe-settings": { payload: { enabled: true, interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+      }),
+    );
+    await openSection(wrapper, "Probing");
+
+    // The toggle is labelled and prefills from the GET, not from the default.
+    expect(wrapper.text()).toContain("Probing enabled");
+    const toggle = wrapper.find(".q-toggle");
+    expect(toggle.exists()).toBe(true);
+    expect(toggle.attributes("aria-checked")).toBe("false");
+
+    // Clicking flips it; the save sends the boolean in the same body as the integer fields.
+    await toggle.trigger("click");
+    await flushPromises();
+    expect(toggle.attributes("aria-checked")).toBe("true");
+
+    await buttonByText(wrapper.element, "Save").click();
+    await flushPromises();
+
+    const patch = calls.find((call) => call.method === "PATCH" && call.path === "/api/probe-settings");
+    expect(patch.body).toEqual({ enabled: true, interval_s: 300, timeout_ms: 5_000, gap_ms: 250 });
   });
 
   it("rejects an out-of-range interval in the UI before any request, then accepts the bound", async () => {
     const { wrapper, calls } = await mountPanel(
       panelRoutes({
-        "GET /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+        "GET /api/probe-settings": { payload: { enabled: true, interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
         // Mocked so a build without the client check would let the request through and record it.
-        "PATCH /api/probe-settings": { payload: { interval_s: 3_600, timeout_ms: 5_000, gap_ms: 250 } },
+        "PATCH /api/probe-settings": { payload: { enabled: true, interval_s: 3_600, timeout_ms: 5_000, gap_ms: 250 } },
       }),
     );
     await openSection(wrapper, "Probing");
@@ -394,8 +421,8 @@ describe("AdminPanel", () => {
   it("rejects a fractional or empty probe value instead of rounding or dropping it", async () => {
     const { wrapper, calls } = await mountPanel(
       panelRoutes({
-        "GET /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
-        "PATCH /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+        "GET /api/probe-settings": { payload: { enabled: true, interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
+        "PATCH /api/probe-settings": { payload: { enabled: true, interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } },
       }),
     );
     await openSection(wrapper, "Probing");
@@ -427,7 +454,7 @@ describe("AdminPanel", () => {
 
   it("states that saving re-arms the loop without waiting out the old delay", async () => {
     const { wrapper } = await mountPanel(
-      panelRoutes({ "GET /api/probe-settings": { payload: { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } } }),
+      panelRoutes({ "GET /api/probe-settings": { payload: { enabled: true, interval_s: 300, timeout_ms: 5_000, gap_ms: 250 } } }),
     );
     await openSection(wrapper, "Probing");
 

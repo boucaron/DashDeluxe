@@ -1,5 +1,5 @@
 // Settings validation: PATCH /api/settings (app_name, admin_path) and PATCH /api/probe-settings
-// (interval_s, timeout_ms, gap_ms). Invalid values are 400 naming the field; the valid paths
+// (interval_s, timeout_ms, gap_ms, enabled). Invalid values are 400 naming the field; the valid paths
 // store the values, publish them on /api/state, and audit the change.
 
 import assert from "node:assert/strict";
@@ -110,18 +110,19 @@ describe("probe settings", () => {
   it("reports the defaults before anything was written", async () => {
     const response = await request(api.base, "GET", "/api/probe-settings", { cookie });
     assert.equal(response.status, 200);
-    assert.deepEqual(response.json, { interval_s: 300, timeout_ms: 5_000, gap_ms: 250 });
+    // A missing probe_enabled key means enabled: an existing install keeps probing.
+    assert.deepEqual(response.json, { enabled: true, interval_s: 300, timeout_ms: 5_000, gap_ms: 250 });
   });
 
   it("accepts valid values and returns the effective settings", async () => {
     // One field at a time; the others keep their stored or default values.
     const interval = await request(api.base, "PATCH", "/api/probe-settings", { body: { interval_s: 60 }, cookie });
     assert.equal(interval.status, 200);
-    assert.deepEqual(interval.json, { interval_s: 60, timeout_ms: 5_000, gap_ms: 250 });
+    assert.deepEqual(interval.json, { enabled: true, interval_s: 60, timeout_ms: 5_000, gap_ms: 250 });
 
     const both = await request(api.base, "PATCH", "/api/probe-settings", { body: { timeout_ms: 100, gap_ms: 50 }, cookie });
     assert.equal(both.status, 200);
-    assert.deepEqual(both.json, { interval_s: 60, timeout_ms: 100, gap_ms: 50 });
+    assert.deepEqual(both.json, { enabled: true, interval_s: 60, timeout_ms: 100, gap_ms: 50 });
 
     // The bounds themselves are accepted: interval in seconds, the millisecond fields at the cap.
     const bounds = await request(api.base, "PATCH", "/api/probe-settings", {
@@ -129,11 +130,11 @@ describe("probe settings", () => {
       cookie,
     });
     assert.equal(bounds.status, 200);
-    assert.deepEqual(bounds.json, { interval_s: INTERVAL_MAX_S, timeout_ms: MS_MAX, gap_ms: 1 });
+    assert.deepEqual(bounds.json, { enabled: true, interval_s: INTERVAL_MAX_S, timeout_ms: MS_MAX, gap_ms: 1 });
 
     // A fresh read confirms the values were stored, not just echoed.
     const read = await request(api.base, "GET", "/api/probe-settings", { cookie });
-    assert.deepEqual(read.json, { interval_s: INTERVAL_MAX_S, timeout_ms: MS_MAX, gap_ms: 1 });
+    assert.deepEqual(read.json, { enabled: true, interval_s: INTERVAL_MAX_S, timeout_ms: MS_MAX, gap_ms: 1 });
   });
 
   it("rejects invalid intervals with the field named", async () => {
@@ -151,7 +152,38 @@ describe("probe settings", () => {
     }
     // Nothing was written by the refused calls: the bounds value from the previous test stands.
     const read = await request(api.base, "GET", "/api/probe-settings", { cookie });
-    assert.deepEqual(read.json, { interval_s: INTERVAL_MAX_S, timeout_ms: MS_MAX, gap_ms: 1 });
+    assert.deepEqual(read.json, { enabled: true, interval_s: INTERVAL_MAX_S, timeout_ms: MS_MAX, gap_ms: 1 });
+  });
+
+  it("stores the enabled flag and refuses values that are not real booleans", async () => {
+    // The switch travels with the integer fields in one save.
+    const disabled = await request(api.base, "PATCH", "/api/probe-settings", { body: { enabled: false, gap_ms: 10 }, cookie });
+    assert.equal(disabled.status, 200);
+    assert.equal(disabled.json.enabled, false);
+    assert.equal(disabled.json.gap_ms, 10);
+
+    // The newest audit entry names the stored flag like the other fields.
+    const audit = await request(api.base, "GET", "/api/audit", { cookie });
+    assert.equal(audit.json.entries[0].action, "settings.update");
+    assert.match(audit.json.entries[0].detail, /enabled=false/);
+
+    // A fresh read confirms the stored "false", not just the echo.
+    const read = await request(api.base, "GET", "/api/probe-settings", { cookie });
+    assert.equal(read.json.enabled, false);
+
+    // Only real booleans: the string "true" and the number 1 are refused, and nothing changes.
+    for (const value of ["true", 1]) {
+      const refused = await request(api.base, "PATCH", "/api/probe-settings", { body: { enabled: value }, cookie });
+      assert.equal(refused.status, 400, `enabled=${JSON.stringify(value)} was accepted`);
+      assert.match(refused.json.error, /enabled must be a boolean/);
+    }
+    const after = await request(api.base, "GET", "/api/probe-settings", { cookie });
+    assert.equal(after.json.enabled, false, "a refused enabled value changed the stored flag");
+
+    // Enabling again stores "true".
+    const enabled = await request(api.base, "PATCH", "/api/probe-settings", { body: { enabled: true }, cookie });
+    assert.equal(enabled.status, 200);
+    assert.equal(enabled.json.enabled, true);
   });
 
   it("refuses an empty update", async () => {

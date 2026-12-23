@@ -257,7 +257,8 @@ function getProbeSettings({ db, res }) {
 }
 
 /** Changes probe loop settings; interval_s is seconds, timeout_ms and gap_ms milliseconds —
- *  each a positive integer within its bound. */
+ *  each a positive integer within its bound — and enabled, a real boolean that pauses the loop
+ *  when false. */
 async function updateProbeSettings({ db, req, res, probes }) {
   const body = await readJson(req);
   const changes = [];
@@ -271,6 +272,14 @@ async function updateProbeSettings({ db, req, res, probes }) {
       throw new HttpError(400, `${field.name} must be at most ${field.max}`);
     }
     changes.push([field.name, field.settingKey, value]);
+  }
+  if (body.enabled !== undefined) {
+    // Only a real boolean: the string "true" or the number 1 would be stored (setSetting
+    // stringifies), yet the loop reads only "false" as disabled — so both are refused here.
+    if (typeof body.enabled !== "boolean") {
+      throw new HttpError(400, "enabled must be a boolean");
+    }
+    changes.push(["enabled", "probe_enabled", body.enabled]);
   }
   if (changes.length === 0) throw new HttpError(400, "nothing to update");
 

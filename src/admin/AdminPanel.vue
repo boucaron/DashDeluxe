@@ -214,7 +214,7 @@ function moveTab(tab, delta) {
 }
 
 // Initial form values; the server's effective settings replace them the moment the section loads.
-const probe = ref({ interval_s: PROBE_DEFAULTS.interval_s, timeout_ms: PROBE_DEFAULTS.timeout_ms, gap_ms: PROBE_DEFAULTS.gap_ms });
+const probe = ref({ enabled: PROBE_DEFAULTS.enabled, interval_s: PROBE_DEFAULTS.interval_s, timeout_ms: PROBE_DEFAULTS.timeout_ms, gap_ms: PROBE_DEFAULTS.gap_ms });
 // App name and admin panel path, filled from state when the Settings tab opens.
 const settings = ref({ app_name: "", admin_path: "" });
 
@@ -235,8 +235,9 @@ watch(section, async (name) => {
 // against, so a bad value is refused here with the wording the API would answer.
 // Nothing is clamped or rounded on the way to the request: a value is either valid or refused.
 
-/** The form's three fields as the numbers to save; throws with the API's wording for any value that
- *  is not a positive integer within its bound, so an invalid save never reaches the server. */
+/** The form's fields as the values to save; throws with the API's wording for any integer field
+ *  that is not a positive integer within its bound, so an invalid save never reaches the server.
+ *  The enabled switch travels as the boolean the toggle holds. */
 function probeValues() {
   const values = {};
   for (const field of PROBE_SETTING_FIELDS) {
@@ -245,6 +246,7 @@ function probeValues() {
     if (value > field.max) throw new Error(`${field.name} must be at most ${field.max}`);
     values[field.name] = value;
   }
+  values.enabled = probe.value.enabled;
   return values;
 }
 
@@ -443,6 +445,10 @@ function saveSettings() {
         <div class="text-subtitle1 q-mb-sm">Probe loop</div>
         <q-card flat bordered class="q-mb-md">
           <q-card-section class="row q-col-gutter-md">
+            <div class="col-12">
+              <q-toggle v-model="probe.enabled" label="Probing enabled" />
+              <div class="text-caption text-grey">Disabling pauses all tile checks; the badges keep their last result until probing runs again.</div>
+            </div>
             <div class="col-12 col-md-4">
               <q-input v-model="probe.interval_s" label="Interval between passes (seconds)" type="number" dense filled min="1" :hint="`Default ${PROBE_DEFAULTS.interval_s} (about 5 minutes)`" />
             </div>

@@ -70,8 +70,8 @@ without one.
 | GET | `/api/session` | no | `{ "authenticated": true }` or false |
 | GET | `/api/audit` | yes | latest 50 audit entries, newest first |
 | DELETE | `/api/audit` | yes | wipes the log; the wipe is itself logged |
-| GET | `/api/probe-settings` | yes | effective probe values, defaults filled in |
-| PATCH | `/api/probe-settings` | yes | `interval_s`, `timeout_ms`, `gap_ms`; saving re-arms the pending pass |
+| GET | `/api/probe-settings` | yes | effective probe values including the `enabled` switch, defaults filled in |
+| PATCH | `/api/probe-settings` | yes | `interval_s`, `timeout_ms`, `gap_ms`, `enabled` (a real boolean; `false` pauses the loop); saving re-arms the pending pass |
 | PATCH | `/api/settings` | yes | `app_name`, `admin_path`; answers with the effective values |
 | POST | `/api/tabs` | yes | create a tab (rank = current count) |
 | PATCH | `/api/tabs/:id` | yes | rename |

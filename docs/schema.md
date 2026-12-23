@@ -249,6 +249,7 @@ Every setting is a row in `settings`. Writers validate before storing; readers f
 | `probe_interval_s` | 300 (about five minutes), never seeded | `PATCH /api/probe-settings`, field `interval_s` | integer 1..3600, seconds |
 | `probe_timeout_ms` | 5000, never seeded | `PATCH /api/probe-settings`, field `timeout_ms` | integer 1..3600000, milliseconds |
 | `probe_gap_ms` | 250, never seeded | `PATCH /api/probe-settings`, field `gap_ms` | integer 1..3600000, milliseconds |
+| `probe_enabled` | true (a missing key reads as enabled), never seeded | `PATCH /api/probe-settings`, field `enabled` | only a real boolean is accepted (anything else is 400); stored as the strings "true" or "false"; "false" pauses the probe loop |
 
 Per-tile thresholds are not settings keys: `tiles.degraded_ms` is NULL (= inherit the 400 ms default, `PROBE_DEFAULTS.degraded_ms` in `server/probe.js`) or an integer 1..3600000 — checked by the API's `checkDegradedMs` and, since migration 005, by the column's own CHECK.
 

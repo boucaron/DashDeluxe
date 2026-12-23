@@ -1,6 +1,9 @@
-// Probe resilience: a tile deleted mid-pass makes its tile_status write fail (foreign key).
-// The pass must log that one tile and keep probing the rest, instead of aborting silently
-// (server/probe.js catches per-tile errors inside runOnce).
+// Probe resilience and the enable switch: a tile deleted mid-pass makes its tile_status write
+// fail (foreign key), and the pass must log that one tile and keep probing the rest instead of
+// aborting silently (server/probe.js catches per-tile errors inside runOnce). The enable switch
+// cases cover fire()/applySettings(): a disabled loop runs no pass and pauses, enabling resumes
+// it, a pass in flight at disable time finishes and then the loop pauses, and the last-known
+// tile_status rows stay for the dashboard.
 
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -62,9 +65,13 @@ async function waitForRow(tileId, deadlineMs = 10_000) {
   while (Date.now() < deadline) {
     const row = db.prepare("SELECT state FROM tile_status WHERE tile_id = ?").get(tileId);
     if (row) return row;
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await sleep(5);
   }
   assert.fail(`tile ${tileId} got no status row within ${deadlineMs} ms`);
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 describe("probe resilience", () => {
@@ -102,5 +109,97 @@ describe("probe resilience", () => {
       "the deleted tile b must not have a status row");
 
     db.prepare("DELETE FROM tiles WHERE id IN (?, ?)").run(idA, idC);
+  });
+});
+
+describe("probe enable/disable", () => {
+  it("finishes an in-flight pass after a disable made mid-pass, then pauses", async () => {
+    setProbeSetting("probe_gap_ms", 5);
+    // A short interval so a loop that re-armed after the disable would pass again in the window.
+    setProbeSetting("probe_interval_s", 0.05);
+    setProbeSetting("probe_enabled", "true");
+
+    // A target that holds its second request for 300 ms: the window to disable mid-pass. Its own
+    // server, because the file-level target delays only its very second request ever.
+    let requests = 0;
+    const server = http.createServer((_req, res) => {
+      requests += 1;
+      const delayMs = requests === 2 ? 300 : 0;
+      setTimeout(() => {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("ok");
+      }, delayMs);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    try {
+      const tabId = db.prepare("SELECT id FROM tabs ORDER BY id LIMIT 1").get().id;
+      const insert = db.prepare(
+        "INSERT INTO tiles (tab_id, label, icon, url, degraded_ms, rank, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, 1, 1)",
+      );
+      const ids = ["a", "b"].map((label, rank) =>
+        Number(insert.run(tabId, `midpass-${label}`, "mdi-server", origin, rank).lastInsertRowid));
+
+      const probes = startProbes(db); // fires its first pass immediately
+      try {
+        // Tile a is the fast check: once its row exists, tile b's (delayed) check is in flight.
+        await waitForRow(ids[0]);
+        setProbeSetting("probe_enabled", "false");
+        // The pass is in flight, so the save is ignored by the loop; the finishing pass must
+        // notice the disable itself and not arm another pass.
+        probes.applySettings();
+        // The pass ran to completion despite the disable: b's row is written.
+        await waitForRow(ids[1]);
+        const done = requests;
+        // Several intervals: a loop that re-armed after the disable would pass again here.
+        await sleep(200);
+        assert.equal(requests, done, "the loop re-armed after a disable made mid-pass");
+      } finally {
+        await probes.stop();
+      }
+
+      db.prepare("DELETE FROM tiles WHERE id IN (?, ?)").run(...ids);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("runs no pass while disabled, resumes on enable, and keeps the last row", async () => {
+    setProbeSetting("probe_gap_ms", 5);
+    // A short interval so a loop that ignored the flag would pass many times inside the wait.
+    setProbeSetting("probe_interval_s", 0.05);
+    setProbeSetting("probe_enabled", "false");
+
+    const tabId = db.prepare("SELECT id FROM tabs ORDER BY id LIMIT 1").get().id;
+    const id = Number(db.prepare(
+      "INSERT INTO tiles (tab_id, label, icon, url, degraded_ms, rank, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, 0, 1, 1)",
+    ).run(tabId, "toggle-tile", "mdi-server", target.origin).lastInsertRowid);
+
+    const probes = startProbes(db); // fires its first pass immediately
+    try {
+      // Disabled from the start: the immediate pass is skipped and nothing is armed. A window
+      // far longer than the interval gives a loop that ignored the flag time to write a row.
+      await sleep(250);
+      assert.equal(db.prepare("SELECT count(*) AS c FROM tile_status WHERE tile_id = ?").get(id).c, 0,
+        "a disabled loop must not run a pass");
+
+      // Enabling re-arms through the same path a settings save uses; the pass runs.
+      setProbeSetting("probe_enabled", "true");
+      probes.applySettings();
+      await waitForRow(id);
+
+      // Disabling again pauses the loop; the row the last pass wrote stays for the dashboard.
+      setProbeSetting("probe_enabled", "false");
+      probes.applySettings();
+      await sleep(150);
+      assert.ok(db.prepare("SELECT state FROM tile_status WHERE tile_id = ?").get(id),
+        "disabling must keep the last-known status row");
+    } finally {
+      await probes.stop();
+    }
+
+    db.prepare("DELETE FROM tiles WHERE id = ?").run(id);
   });
 });

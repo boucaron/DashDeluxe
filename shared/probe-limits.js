@@ -7,8 +7,10 @@
 // running unchanged until the owner edits the values in the admin panel. degraded_ms is not a
 // setting key: it lives per tile on tiles.degraded_ms, and NULL there means this default. The
 // interval between passes is stored in seconds (probe_interval_s, default 300 ≈ five minutes);
-// timeout and gap stay in milliseconds because they are sub-second-scale values.
-export const PROBE_DEFAULTS = { interval_s: 300, timeout_ms: 5_000, gap_ms: 250, degraded_ms: 400 };
+// timeout and gap stay in milliseconds because they are sub-second-scale values. `enabled` is the
+// master switch (probe_enabled, default true: a missing key means enabled); it is a boolean, so
+// it is handled separately from the integer PROBE_SETTING_FIELDS table below.
+export const PROBE_DEFAULTS = { enabled: true, interval_s: 300, timeout_ms: 5_000, gap_ms: 250, degraded_ms: 400 };
 
 // One hour: keeps a fat-fingered value from turning the loop into a hammer or a multi-year sleep.
 export const PROBE_SETTING_MAX_MS = 3_600_000;

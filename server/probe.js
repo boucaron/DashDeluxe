@@ -3,9 +3,12 @@
 import { getSetting } from "./store.js";
 import { PROBE_DEFAULTS } from "../shared/probe-limits.js";
 
-/** The loop's tunables as they will run: stored settings win, defaults fill keys never written. */
+/** The loop's tunables as they will run: stored settings win, defaults fill keys never written.
+ *  `enabled` is the master switch, read as "false" meaning disabled: a missing key means
+ *  enabled, so an existing install keeps probing until the owner disables it. */
 export function probeSettings(db) {
   return {
+    enabled: getSetting(db, "probe_enabled") !== "false",
     interval_s: Number(getSetting(db, "probe_interval_s") ?? PROBE_DEFAULTS.interval_s),
     timeout_ms: Number(getSetting(db, "probe_timeout_ms") ?? PROBE_DEFAULTS.timeout_ms),
     gap_ms: Number(getSetting(db, "probe_gap_ms") ?? PROBE_DEFAULTS.gap_ms),
@@ -56,12 +59,19 @@ export function startProbes(db) {
   }
 
   async function fire() {
+    // The switch is read before the pass: disabled means no pass runs and nothing is armed —
+    // the loop pauses until applySettings sees it enabled again.
+    if (!probeSettings(db).enabled) return;
     // A failing pass is logged and skipped: the loop must survive it, and an unawaited
     // rejection would otherwise take the process down. Per-tile failures are handled inside
     // the pass; this catch is for the pass-level work (reading settings and the tile list).
     inFlight = runOnce().catch((error) => console.error("probe pass failed:", error));
     await inFlight;
-    if (!stopped) arm(probeSettings(db).interval_s);
+    if (stopped) return;
+    // The switch is re-read after the pass: a disable made mid-pass must not be re-armed by
+    // the pass that finishes it — an in-flight pass ends, then the loop pauses.
+    const next = probeSettings(db);
+    if (next.enabled) arm(next.interval_s);
   }
 
   void fire();
@@ -76,9 +86,16 @@ export function startProbes(db) {
   // Re-arms the pending pass with the freshly stored interval right after a settings save. Without
   // this, lowering the interval while idle would wait out the previously armed (longer) delay.
   // A running pass is left alone: it finishes on its old values and arms the next pass itself.
+  // A save that disables the loop drops the pending pass instead, so the loop stays paused.
   function applySettings() {
     if (stopped || inFlight !== null) return;
-    arm(probeSettings(db).interval_s);
+    const settings = probeSettings(db);
+    if (!settings.enabled) {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      return;
+    }
+    arm(settings.interval_s);
   }
 
   return { stop, applySettings };
