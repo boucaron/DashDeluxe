@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/Logo.png" alt="DashDeluxe logo" width="280">
+</p>
+
 # DashDeluxe
 
 A personal LAN dashboard: clickable tiles grouped into user-defined tabs, background HTTP status
