@@ -4,6 +4,8 @@
 
 # DashDeluxe
 
+*The name is a joke. The crown is earned.*
+
 A personal LAN dashboard: clickable tiles grouped into user-defined tabs, background HTTP status
 probes, and a single-owner admin panel. Node backend on `node:http` + `node:sqlite`; Vue 3 + Quasar
 frontend. No database server, no native modules.
