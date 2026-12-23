@@ -4,6 +4,9 @@ A personal LAN dashboard: clickable tiles grouped into user-defined tabs, backgr
 probes, and a single-owner admin panel. Node backend on `node:http` + `node:sqlite`; Vue 3 + Quasar
 frontend. No database server, no native modules.
 
+> Do not expose this to the internet. DashDeluxe is built for a trusted local network: plain HTTP,
+> one owner password, no TLS. Remote access belongs behind a VPN.
+
 ## Requirements
 
 - Node.js 23.4+ — `node:sqlite` runs unflagged only from 23.4 (developed and verified against Node 26)
