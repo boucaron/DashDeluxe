@@ -32,6 +32,9 @@ COPY package.json ./
 COPY server/ server/
 COPY shared/ shared/
 COPY db/migrations/ db/migrations/
+# The password reset script runs inside the container (docker compose exec ... node scripts/...);
+# it imports only server/ modules already present plus node builtins.
+COPY scripts/reset-admin-password.mjs scripts/reset-admin-password.mjs
 COPY --from=build /app/icons.generated.js ./
 COPY --from=build /app/web/dist web/dist
 

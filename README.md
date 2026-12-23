@@ -170,6 +170,13 @@ image updates. To restrict access to the local machine, change the port mapping 
 To update: `docker compose up -d --build` rebuilds the image and restarts the container; the volume
 keeps the database.
 
+Forgot the admin password? Reset it from inside the container — a new one is generated and printed
+once, and every session is cleared (no restart needed):
+
+```sh
+docker compose exec dashdeluxe node scripts/reset-admin-password.mjs
+```
+
 ## Linux service (systemd)
 
 `scripts/install-service.sh` installs DashDeluxe as a systemd unit on a Linux machine that already

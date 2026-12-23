@@ -9,7 +9,6 @@ test-web/
 test-browser/
 docs/
 assets/
-scripts/
 *.log
 Dockerfile
 .dockerignore
