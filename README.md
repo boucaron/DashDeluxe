@@ -102,6 +102,8 @@ Schema migrations in `db/migrations/` apply automatically at startup via `PRAGMA
 - `docs/schema.md` — schema and design notes
 - `scripts/generate-icons.mjs` — regenerates `icons.generated.js` from the bundled MDI set
   (`npm run icons:generate`, offline)
+- `scripts/reset-admin-password.mjs` — generates a new owner password, replaces the stored hash,
+  clears every session, prints the new password once (`npm run reset-password`, local only)
 - `test/` — backend tests (`node --test test/`), unchanged by the frontend suite
 - `test-web/` — frontend component tests (Vitest, jsdom environment)
 - `test-browser/` — real-Chrome pass against the built app (`npm run test:browser`)

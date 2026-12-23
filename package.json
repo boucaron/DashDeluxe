@@ -13,7 +13,8 @@
     "test:web": "vitest run",
     "test:browser": "vitest run --config vitest.browser.config.mjs",
     "test:all": "npm run test && npm run test:web",
-    "icons:generate": "node scripts/generate-icons.mjs"
+    "icons:generate": "node scripts/generate-icons.mjs",
+    "reset-password": "node scripts/reset-admin-password.mjs"
   },
   "dependencies": {
     "@quasar/extras": "2.1.0",

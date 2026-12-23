@@ -13,7 +13,9 @@ const dataDir = process.env.DASHDELUXE_DATA_DIR
   ? path.resolve(process.env.DASHDELUXE_DATA_DIR)
   : path.join(root, "data");
 export const uploadsDir = path.join(dataDir, "uploads");
-const dbPath = path.join(dataDir, "dashdeluxe.db");
+// Exported for scripts/reset-admin-password.mjs, which guards on the file's existence before
+// opening: open() would create the data dir and the database, and a reset must never do that.
+export const dbPath = path.join(dataDir, "dashdeluxe.db");
 const migrationsDir = path.join(root, "db", "migrations");
 
 /** Opens the database file, applies pragmas and pending migrations, and returns the connection. */
