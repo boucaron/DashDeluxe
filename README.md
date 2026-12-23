@@ -154,6 +154,49 @@ npm run build          # the browser pass serves web/dist through the real serve
 CHROMIUM_BIN=/path/to/chrome npm run test:browser   # optional; otherwise system Chrome is found
 ```
 
+## Docker
+
+Build and run:
+
+```sh
+docker compose up -d --build
+```
+
+The app is then at http://localhost:4173. Data (database, uploads) lives in the named volume
+`dashdeluxe-data`, mounted at `/var/lib/dashdeluxe` inside the container, so it survives restarts and
+image updates. To restrict access to the local machine, change the port mapping in
+`docker-compose.yml` to `"127.0.0.1:4173:4173"`.
+
+To update: `docker compose up -d --build` rebuilds the image and restarts the container; the volume
+keeps the database.
+
+## Linux service (systemd)
+
+`scripts/install-service.sh` installs DashDeluxe as a systemd unit on a Linux machine that already
+has Node.js 23.4+:
+
+```sh
+sudo scripts/install-service.sh
+```
+
+What it does: copies the checkout to `/opt/dashdeluxe` (skipping `.git`, `node_modules`, `data/`
+and `web/dist`), runs `npm ci --ignore-scripts` and `npm run build` there, creates the
+`dashdeluxe` system user and the data directory `/var/lib/dashdeluxe`, writes and enables
+`/etc/systemd/system/dashdeluxe.service`, then smoke-checks `GET /api/state`.
+
+- **Bind address**: the default is `0.0.0.0`, so the script warns that the service will listen on
+every interface. Per the rule at the top of this README, do not expose it to the internet; pass
+`--host 127.0.0.1` to keep it on the local machine.
+- **Options**: `--host <addr>`, `--port <n>` (default 4173) and `--node-path <path>` when `node`
+is not discoverable on PATH or in `/usr/local/bin` / `/usr/bin`.
+- **Data** (database + uploads) lives in `/var/lib/dashdeluxe`, owned by the `dashdeluxe` user.
+- **Logs**: `journalctl -u dashdeluxe` (`-f` to follow).
+- **Update**: pull the new version in the checkout and re-run the script — it re-copies, re-builds
+and regenerates the unit; the data directory is never touched.
+
+Docker is the alternative: `docker compose up -d --build` (see above) bundles its own Node and
+keeps data in the named volume `dashdeluxe-data` instead of `/var/lib/dashdeluxe`.
+
 ## License
 
 0BSD — see [LICENSE](LICENSE).

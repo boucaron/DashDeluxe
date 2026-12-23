@@ -1,0 +1,18 @@
+# Everything the image does not need for build or runtime.
+node_modules/
+data/
+web/dist/
+.git/
+.gitignore
+test/
+test-web/
+test-browser/
+docs/
+assets/
+scripts/
+*.log
+Dockerfile
+.dockerignore
+docker-compose.yml
+README.md
+LICENSE

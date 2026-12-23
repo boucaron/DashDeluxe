@@ -1,0 +1,18 @@
+services:
+  dashdeluxe:
+    build: .
+    ports:
+      # Reachable from the whole LAN. For localhost only, use "127.0.0.1:4173:4173".
+      - "4173:4173"
+    environment:
+      # PORT and HOST default in the app (4173, 0.0.0.0); uncomment to override.
+      # DASHDELUXE_DATA_DIR is already set in the image.
+      # PORT: 4173
+      # HOST: 0.0.0.0
+    volumes:
+      # Named volume: the database and uploads survive container removal and image updates.
+      - dashdeluxe-data:/var/lib/dashdeluxe
+    restart: unless-stopped
+
+volumes:
+  dashdeluxe-data:
